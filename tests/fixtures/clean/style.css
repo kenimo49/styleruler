@@ -1,4 +1,9 @@
-/* ずれの無いサイト。サイズは Tailwind の段だけ、行間は 1 つ、色は離れた 3 色、どのページも同じ組み合わせ */
+/* ずれの無いサイト。サイズは Tailwind の段だけ、行間は 1 つ、色は離れた 3 色、どのページも同じ組み合わせ。
+   テーマ (CSS 変数) には、画面に出るサイズと色をそのまま置く */
+:root {
+  --text-sm: 14px; --text-base: 16px; --text-xl: 20px; --text-2xl: 24px; --text-3xl: 30px; --text-4xl: 36px;
+  --color-ink: #1f2937; --color-link: #2563eb; --color-muted: #6b7280;
+}
 body { margin: 0; color: #1f2937; font-family: "Noto Sans JP", sans-serif; font-size: 16px; line-height: 1.75; }
 header, main, footer { max-width: 576px; margin: 0 auto; padding: 0 16px; }
 a { color: #2563eb; }

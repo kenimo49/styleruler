@@ -1,0 +1,24 @@
+/* テーマ (CSS 変数)。色は --color-*、文字サイズは --text-* (Tailwind v4 の形) と、成分だけの色・長さ・文字サイズでない値 */
+:root {
+  --color-ink: #333333;
+  --color-accent: oklch(0.546 0.245 262.881);
+  --color-link: var(--color-accent);
+  --foreground: 222.2 84% 4.9%; /* shadcn/ui (Tailwind v3) の成分だけの hsl */
+  --brand-rgb: 37, 99, 235; /* Bootstrap の --bs-primary-rgb の形 */
+  --text-sm: 0.875rem;
+  --text-note: 0.9375rem;
+  --text-base: 1rem;
+  --text-title: 1.5rem;
+  --text-fluid: clamp(1rem, 0.5rem + 1vw, 2rem);
+  --text-sm--line-height: calc(1.25 / 0.875);
+  --leading-tight: 1.25;
+  --font-weight-bold: 700;
+  --spacing-4: 1rem;
+}
+/* Tailwind v3 の preflight が全要素に置く内部の値 */
+*, ::before, ::after { --tw-ring-color: rgb(59 130 246 / 0.5); --tw-ring-offset-width: 0px; }
+/* いま効いていないダークの値はテーマに入らない */
+.dark { --color-ink: #eeeeee; }
+@media (max-width: 600px) {
+  :root { --text-title: 1.25rem; }
+}

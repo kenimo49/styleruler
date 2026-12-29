@@ -1,0 +1,2 @@
+/* 別のオリジン (localhost) から読むシート。CORS が無いので中は読めないが、値は <html> の計算値に出る */
+:root { --color-remote: #0f766e; --text-remote: 1.875rem; }
