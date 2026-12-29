@@ -9,14 +9,14 @@
 export const DEFAULT_SCALE = [12, 14, 16, 18, 20, 24, 30, 36, 48, 60, 72, 96, 128];
 
 const MAX_SIZES_PER_PAGE = 8; // F1
-const NEAR_SIZE_PX = 0.5; // F2
+export const NEAR_SIZE_PX = 0.5; // F2 (T5 も同じ)
 const MAX_FAMILIES = 3; // F4
 const SMALL_PX = 12; // F7
 const BODY_MIN_CHARS = 30; // 日本語の本文 (src/page/measure.js と同じ基準)
 const BODY_MIN_JA = 0.5;
 const BODY_LINE_HEIGHT = [1.5, 2.0]; // J2
 const MAX_LINE_CHARS = 40; // J3
-const NEAR_COLOR_DE = 3; // C2
+export const NEAR_COLOR_DE = 3; // C2 (T5 も同じ)
 const FLOAT_RATIO = 1.5; // P1
 const ERROR_STATUS = 400; // P1 で比べないページ
 const MAX_BODY_EXAMPLES = 5;
@@ -142,7 +142,7 @@ const parseColor = (c) => {
 };
 
 // sRGB → CIE Lab (D65)
-const toLab = ({ r, g, b }) => {
+export const toLab = ({ r, g, b }) => {
   const lin = (c) => {
     const v = c / 255;
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -156,7 +156,7 @@ const toLab = ({ r, g, b }) => {
 };
 
 // CIE76
-const deltaE = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+export const deltaE = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 
 const isJapaneseBody = (b) => b.chars >= BODY_MIN_CHARS && b.jaRatio >= BODY_MIN_JA;
 

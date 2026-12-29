@@ -91,9 +91,10 @@ function blocks(result) {
 const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|[\u{20000}-\u{3fffd}]/u;
 const widthOf = (s) => [...s].reduce((w, c) => w + (WIDE.test(c) ? 2 : 1), 0);
 
-export function formatTable(result) {
+// 見出し・表・文の並び (blocks) を端末の表にする
+export function renderTable(list) {
   const lines = [];
-  for (const b of blocks(result)) {
+  for (const b of list) {
     if (b.heading) {
       lines.push('', b.level === 1 ? `== ${b.heading} ==` : `-- ${b.heading} --`);
     } else if (b.text) {
@@ -110,9 +111,9 @@ export function formatTable(result) {
 
 const cell = (v) => String(v).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-export function formatMarkdown(result) {
+export function renderMarkdown(list) {
   const lines = [];
-  for (const b of blocks(result)) {
+  for (const b of list) {
     if (b.heading) {
       if (lines.length && lines.at(-1) !== '') lines.push('');
       lines.push(`${b.level === 1 ? '##' : '###'} ${b.heading}`, '');
@@ -125,3 +126,6 @@ export function formatMarkdown(result) {
   }
   return lines.join('\n') + '\n';
 }
+
+export const formatTable = (result) => renderTable(blocks(result));
+export const formatMarkdown = (result) => renderMarkdown(blocks(result));
