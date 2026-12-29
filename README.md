@@ -21,7 +21,9 @@ sitemap のページが `--max-pages` を超えるときは、グループごと
 `--group-depth <n>` を付けると言語は見ず、先頭から n 階層までで分けます。
 
 画面だけで測れる観点 (F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 P1、[docs/DESIGN.md](docs/DESIGN.md) §3) を判定して、
-既定は端末の表、`--markdown` は Markdown の表、`--json` は計測結果に `summary` と `findings` を足した JSON で出します。
+既定は端末の表、`--markdown` は Markdown の表、`--json` は計測結果に `summary`・`findings`・`groups` を足した JSON で出します。
+`findings` は指摘1件ずつ (ページ・幅ごと)、`groups` は同じ観点・同じ値でページ・幅だけが違う指摘を1つにまとめたもので
+(F7 は 12px 未満の値ごと)、表はまとめた指摘を1行ずつ出します。
 F3 の目盛りは既定で Tailwind の段 (12/14/16/18/20/24/30/36/48/60/72/96/128px)。`--scale` (px、カンマ区切り) で差し替えます。
 
 終了コード: 0 = 指摘なし / 2 = 指摘あり / 1 = 測れなかったページがある

@@ -19,10 +19,10 @@ before(async () => {
   run = await runCli([...FILES.map(fixture), '--delay', '600000', '--json']);
 }, { timeout: 60_000 });
 
-test('--json で version・generatedAt・widths・pages・errors・summary・findings の形を出し、指摘があるので終了コードは 2', () => {
+test('--json で version・generatedAt・widths・pages・errors・summary・findings・groups の形を出し、指摘があるので終了コードは 2', () => {
   assert.equal(run.code, 2, run.stderr);
   const r = run.json;
-  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings']);
+  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings', 'groups']);
   assert.equal(r.version, 1);
   assert.match(r.generatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   assert.deepEqual(r.widths, [1366, 390]);

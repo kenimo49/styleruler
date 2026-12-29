@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from '../src/analyze.js';
+import { formatMarkdown, formatTable } from '../src/report.js';
 
 const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight'];
 const TEXT = {
@@ -37,9 +38,10 @@ function page({ url = 'http://127.0.0.1/', width = 1366, status = 200, texts = [
   };
 }
 
-const run = (pages, opts) => analyze({
+const measured = (pages) => ({
   version: 1, generatedAt: '2026-12-29T00:00:00.000Z', widths: [...new Set(pages.map((p) => p.width))], pages, errors: [],
-}, opts);
+});
+const run = (pages, opts) => analyze(measured(pages), opts);
 const of = (r, id) => r.findings.filter((f) => f.id === id);
 const sizes = (...px) => px.map((n) => ({ fontSize: `${n}px` }));
 
@@ -263,4 +265,187 @@ test('見えない文字だけから出た指摘には hiddenOnly: true が付�
   assert.deepEqual(of(hiddenNinth, 'F1').map((f) => f.hiddenOnly), [true]);
   assert.deepEqual(of(run([page({ texts: [...sizes(12, 14, 16, 18, 20, 24, 30, 36, 48), { fontSize: '60px', hidden: true }] })]), 'F1')
     .map((f) => f.hiddenOnly), [false]);
+});
+
+// groups: 同じ id・value で page・width だけが違う指摘をまとめる
+const A = 'http://127.0.0.1/', B = 'http://127.0.0.1/a/', C = 'http://127.0.0.1/b/';
+const groupsOf = (r, id) => r.groups.filter((g) => g.id === id);
+
+// kusamitori の再現: 11.2px のフッターが全ページ・2幅に、10px の札が記事 (C) だけに出る
+const footer = { fontSize: '11.2px', chars: 17, selector: 'small' };
+const badge = { fontSize: '10px', chars: 5, selector: 'span.badge' };
+const kusamitori = () => [1366, 390].flatMap((width) => [
+  page({ url: A, width, texts: [{ chars: 80 }, footer] }),
+  page({ url: B, width, texts: [{ chars: 38 }, footer] }),
+  page({ url: C, width, texts: [{ chars: 119 }, badge, footer] }),
+]);
+
+test('groups: 同じ id・value でページ・幅だけが違う指摘を1つにまとめ、{id, value, message, count, pages, widths, hiddenOnly, examples} の形で出す', () => {
+  const r = run([
+    page({ bodyTexts: [{ lineHeight: '1.30' }, { lineHeight: '1.30', selector: 'li' }, { lineHeight: '1.20' }] }),
+    page({ url: B, bodyTexts: [{ lineHeight: '1.30' }] }),
+    page({ url: B, width: 390, bodyTexts: [{ lineHeight: '1.30', selector: 'p.lead' }] }),
+  ]);
+  assert.ok(r.groups.length > 0);
+  for (const g of r.groups) {
+    assert.deepEqual(Object.keys(g), ['id', 'value', 'message', 'count', 'pages', 'widths', 'hiddenOnly', 'examples']);
+  }
+  const [lh130, lh120] = groupsOf(r, 'J2');
+  assert.equal(groupsOf(r, 'J2').length, 2);
+  // 要素の数がページ・幅で違うので、最小〜最大で出す。例はページ・幅ごとに1件
+  assert.deepEqual({ ...lh130, examples: lh130.examples.map((x) => [x.page, x.width, x.selector]) }, {
+    id: 'J2', value: '1.30', message: '日本語の本文の行間が 1.30 (1.5〜2.0 の外、1〜2 要素)', count: 3,
+    pages: [A, B], widths: [1366, 390], hiddenOnly: false,
+    examples: [[A, 1366, 'p'], [B, 1366, 'p'], [B, 390, 'p.lead']],
+  });
+  // 1件だけのグループは、指摘の説明・例のまま
+  const [only] = of(r, 'J2').filter((f) => f.value === '1.20');
+  assert.deepEqual(lh120, {
+    id: 'J2', value: '1.20', message: only.message, count: 1, pages: [A], widths: [1366], hiddenOnly: false, examples: only.examples,
+  });
+});
+
+test('groups を足しても findings は1件ずつのまま (件数と中身が変わらない)', () => {
+  const input = kusamitori();
+  const r = run(input);
+  assert.deepEqual(Object.keys(r), ['summary', 'findings', 'groups']);
+  assert.deepEqual(r.findings.map((f) => [f.id, f.page, f.width, f.value]), [
+    ['F3', null, null, '10px'],
+    ['F3', null, null, '11.2px'],
+    ['F7', A, 1366, '17.5%'],
+    ['F7', B, 1366, '30.9%'],
+    ['F7', C, 1366, '15.6%'],
+    ['F7', A, 390, '17.5%'],
+    ['F7', B, 390, '30.9%'],
+    ['F7', C, 390, '15.6%'],
+  ]);
+  const ex = (url, width, value, selector) => ({ page: url, width, value, selector, text: 'テキスト', hidden: false, placeholder: false });
+  assert.deepEqual(of(r, 'F7')[2], {
+    id: 'F7', page: C, width: 1366, value: '15.6%', message: '12px 未満の文字が 22 字 (全 141 字のうち。10px・11.2px)',
+    hiddenOnly: false, examples: [ex(C, 1366, '10px', 'span.badge'), ex(C, 1366, '11.2px', 'small')],
+  });
+  assert.deepEqual(of(r, 'F7')[0].message, '12px 未満の文字が 17 字 (全 97 字のうち。11.2px)');
+  // サイト全体の指摘は、そのまま1グループ (ページ・幅は無い)
+  assert.deepEqual(groupsOf(r, 'F3').map((g) => [g.value, g.count, g.pages, g.widths, g.message]),
+    of(r, 'F3').map((f) => [f.value, 1, [], [], f.message]));
+  assert.deepEqual(groupsOf(r, 'F3').map((g) => g.examples), of(r, 'F3').map((f) => f.examples));
+});
+
+test('groups: F7 は 12px 未満の値ごとにまとめ、割合 (その値の字数 ÷ 全字数) は最小〜最大で出す', () => {
+  const r = run(kusamitori());
+  assert.deepEqual(groupsOf(r, 'F7').map((g) => [g.value, g.message, g.count, g.pages, g.widths, g.hiddenOnly]), [
+    ['11.2px', '12px 未満の文字が 17 字 (全字数の 12.1%〜30.9%)', 6, [A, B, C], [1366, 390], false],
+    ['10px', '12px 未満の文字が 5 字 (全字数の 3.5%)', 2, [C], [1366, 390], false],
+  ]);
+  // 例はその値の字だけで、ページ・幅ごとに1件 (最大5件)
+  const [small, tag] = groupsOf(r, 'F7');
+  assert.deepEqual(small.examples.map((x) => [x.page, x.width, x.value]),
+    [[A, 1366, '11.2px'], [B, 1366, '11.2px'], [C, 1366, '11.2px'], [A, 390, '11.2px'], [B, 390, '11.2px']]);
+  assert.deepEqual(tag.examples.map((x) => [x.page, x.width, x.selector]), [[C, 1366, 'span.badge'], [C, 390, 'span.badge']]);
+  // 値ごとに数えるので、groups の count の合計は F7 の指摘の件数 (6) と合わない
+  assert.equal(groupsOf(r, 'F7').reduce((n, g) => n + g.count, 0), 8);
+});
+
+const menu = (hidden) => ({ fontSize: '11px', chars: 5, selector: '#menu', hidden });
+
+test('groups: まとめた指摘のうち1つでも見える文字から出ていれば hiddenOnly は false、全部見えない文字だけなら true', () => {
+  const mixed = run([
+    page({ texts: [{}, menu(true)] }),
+    page({ url: B, texts: [{}, menu(true)] }),
+    page({ width: 390, texts: [{}, menu(false)] }),
+  ]);
+  assert.deepEqual(of(mixed, 'F7').map((f) => f.hiddenOnly), [true, true, false]);
+  const [g] = groupsOf(mixed, 'F7');
+  assert.deepEqual([g.value, g.count, g.hiddenOnly], ['11px', 3, false]);
+  // 例は見える文字のページ・幅を先に
+  assert.deepEqual(g.examples.map((x) => [x.page, x.width, x.hidden]), [[A, 390, false], [A, 1366, true], [B, 1366, true]]);
+
+  const hidden = run([page({ texts: [{}, menu(true)] }), page({ url: B, texts: [{}, menu(true)] })]);
+  assert.deepEqual(groupsOf(hidden, 'F7').map((x) => [x.count, x.hiddenOnly]), [[2, true]]);
+
+  // F7 の hiddenOnly は値ごと: 10px が見えない文字だけなら、11px が見えていても 10px のグループは true
+  const perValue = run([page({ texts: [{}, menu(false), { fontSize: '10px', hidden: true }] })]);
+  assert.deepEqual(of(perValue, 'F7').map((f) => f.hiddenOnly), [false]);
+  assert.deepEqual(groupsOf(perValue, 'F7').map((x) => [x.value, x.hiddenOnly]), [['10px', true], ['11px', false]]);
+});
+
+test('groups: 値と字数の例 (F1・P1) は、まとめた指摘の例を同じ値を重ねずに交互に最大5件並べる', () => {
+  // 記事 (/c/) が 1366・390 の両方で浮いている。見出しの組み合わせが幅で違う
+  const article = (width, h1, h2) => page({
+    url: 'http://127.0.0.1/c/', width,
+    texts: [{ fontSize: '17px', chars: 77 }, { fontSize: h1, fontWeight: '700', chars: 10 }, { fontSize: h2, fontWeight: '700', chars: 8 },
+      { fontSize: '10px', fontWeight: '700', chars: 5 }],
+  });
+  const r = run([1366, 390].flatMap((width) => [
+    page({ url: A, width }), page({ url: B, width }),
+    width === 1366 ? article(width, '34px', '24px') : article(width, '28px', '22px'),
+  ]));
+  const [g] = groupsOf(r, 'P1');
+  assert.equal(groupsOf(r, 'P1').length, 1);
+  assert.deepEqual([g.value, g.count, g.pages, g.widths], [4, 2, ['http://127.0.0.1/c/'], [1366, 390]]);
+  assert.equal(g.message, '組み合わせが 4 種類 (幅 1366・390 の中央値 1 の 1.5 倍超)');
+  assert.deepEqual(g.examples.map((x) => x.value), [
+    '17px/400/Noto Sans JP', '34px/700/Noto Sans JP', '28px/700/Noto Sans JP', '24px/700/Noto Sans JP', '22px/700/Noto Sans JP',
+  ]);
+  // 1件だけなら、指摘の例をそのまま
+  const one = run([page({ url: A }), page({ url: B }), article(1366, '34px', '24px')]);
+  assert.deepEqual(groupsOf(one, 'P1')[0].examples, of(one, 'P1')[0].examples);
+});
+
+// 表・Markdown (src/report.js) に analyze の結果を直接渡す
+const report = (pages) => {
+  const m = measured(pages);
+  return { ...m, ...analyze(m) };
+};
+// text を含む行のうち、サイト全体の指摘 (F3 など) の行を除いたもの
+const rowsWith = (out, text) => out.split('\n').filter((l) => l.includes(text) && !/^(\| )?サイト全体/.test(l));
+
+test('表と Markdown: まとめた指摘を1行ずつ出し、2件以上なら「N ページ・幅」とページの一覧を出す', () => {
+  const pages = [1366, 390].flatMap((width) => [
+    page({ url: A, width, texts: [{ chars: 80 }, footer] }),
+    page({ url: B, width, texts: [{ chars: 38 }, footer] }),
+  ]);
+  const table = formatTable(report(pages));
+  assert.match(table, /-- F7 小さすぎる字 \(1 件\) --/);
+  const rows = rowsWith(table, '11.2px');
+  assert.equal(rows.length, 1, table);
+  assert.match(rows[0], /^4 ページ・幅: http:\/\/127\.0\.0\.1\/・http:\/\/127\.0\.0\.1\/a\/ +1366・390 +11\.2px +12px 未満の文字が 17 字 \(全字数の 17\.5%〜30\.9%\) /);
+  const md = formatMarkdown(report(pages));
+  assert.deepEqual(rowsWith(md, '| 11.2px |'),
+    [`| 4 ページ・幅: ${A}・${B} | 1366・390 | 11.2px | 12px 未満の文字が 17 字 (全字数の 17.5%〜30.9%) | `
+      + `11.2px small「テキスト」 @ ${A} (1366); 11.2px small「テキスト」 @ ${B} (1366); 11.2px small「テキスト」 @ ${A} (390); ほか 1 件 |`]);
+  assert.ok(md.includes('### F7 小さすぎる字 (1 件)'), md);
+});
+
+test('表と Markdown: 全部の幅に出ていないページにだけ幅を添え、ページが多ければ先頭5件と「ほか N 件」', () => {
+  // /a/ は 390 だけ、/b/ は 1366 だけ、/ は両方
+  const md = formatMarkdown(report([
+    page({ url: A, texts: [{}, menu(false)] }), page({ url: C, texts: [{}, menu(false)] }),
+    page({ url: A, width: 390, texts: [{}, menu(false)] }), page({ url: B, width: 390, texts: [{}, menu(false)] }),
+  ]));
+  assert.ok(md.includes(`| 4 ページ・幅: ${A}・${C} (1366)・${B} (390) | 1366・390 | 11px |`), md);
+
+  const urls = Array.from({ length: 7 }, (_, i) => `http://127.0.0.1/p${i}/`);
+  const many = report(urls.map((url) => page({ url, texts: [{}, menu(false)] })));
+  const list = `7 ページ・幅: ${urls.slice(0, 5).join('・')} ほか 2 件`;
+  assert.deepEqual(rowsWith(formatMarkdown(many), '| 11px |').map((l) => l.startsWith(`| ${list} | 1366 | 11px |`)), [true]);
+  assert.deepEqual(rowsWith(formatTable(many), '11px').map((l) => l.startsWith(`${list}  1366  11px`)), [true]);
+});
+
+test('表と Markdown: 見える指摘の行に見えない文字だけの指摘が混ざれば、見える文字が出ている幅を添えて見えない分の数を書き足す', () => {
+  // スマホ用メニューの 11px が、1366 では display:none、390 では見える
+  const r = report([1366, 390].flatMap((width) => [A, B].map((url) => page({ url, width, texts: [{}, menu(width === 1366)] }))));
+  assert.deepEqual(groupsOf(r, 'F7').map((g) => [g.count, g.widths, g.hiddenOnly]), [[4, [1366, 390], false]]);
+  const md = formatMarkdown(r);
+  assert.ok(md.includes(`| 4 ページ・幅 (うち見えない文字だけ 2): ${A} (390)・${B} (390) | 1366・390 | 11px |`), md);
+  // 見える指摘の節に出て、見えない文字だけの節には出ない (F3 の 11px も見える文字があるので同じ)
+  assert.ok(!md.includes('見えない文字だけの指摘'), md);
+  // 見える文字の無いページは「見えない」と添える
+  const partly = formatMarkdown(report([
+    page({ url: A, texts: [{}, menu(false)] }), page({ url: B, texts: [{}, menu(true)] }),
+  ]));
+  assert.ok(partly.includes(`| 2 ページ・幅 (うち見えない文字だけ 1): ${A}・${B} (見えない) | 1366 | 11px |`), partly);
+  // 全部見えない文字だけなら、見えない文字だけの節に、数を書き足さずに出す
+  const hidden = formatMarkdown(report([page({ url: A, texts: [{}, menu(true)] }), page({ url: B, texts: [{}, menu(true)] })]));
+  assert.ok(hidden.slice(hidden.indexOf('## 見えない文字だけの指摘')).includes(`| 2 ページ・幅: ${A}・${B} | 1366 | 11px |`), hidden);
 });

@@ -1,5 +1,7 @@
-// 判定の結果 (analyze.js の summary・findings を足した計測結果) を、端末の表と Markdown の表にする。
+// 判定の結果 (analyze.js の summary・findings・groups を足した計測結果) を、端末の表と Markdown の表にする。
+// 指摘は groups (同じ原因の指摘をまとめたもの) を1行ずつ出す。
 // 並びは サイト全体の数字 → 指摘を ID ごと → 見えない文字だけの指摘 (→ 測れなかったページ)。
+import { partsOf } from './analyze.js';
 
 const TITLES = {
   F1: 'サイズの種類', F2: 'ほぼ同じサイズ', F3: '目盛り外のサイズ', F4: '書体の種類',
@@ -8,33 +10,54 @@ const TITLES = {
 };
 const SUMMARY_ROWS = [['F1', 'fontSizes'], ['F4', 'fontFamilies'], ['F6', 'combos'], ['J1', 'lineHeights'], ['C1', 'colors']];
 const MAX_EXAMPLES = 3;
+const MAX_PAGES = 5;
 
-const exampleLabel = (ex, siteWide) => {
+const exampleLabel = (ex, withPage) => {
   if (ex.selector === undefined) return `${ex.value} (${ex.chars} 字)`;
   const parts = [];
   if (ex.value !== undefined) parts.push(ex.value);
   parts.push(ex.text !== undefined ? `${ex.selector}「${ex.text}」` : ex.selector);
   if (ex.lineChars !== undefined) parts.push(`1行 ${ex.lineChars} 字`);
   if (ex.hidden) parts.push('(見えない)');
-  if (siteWide) parts.push(`@ ${ex.page} (${ex.width})`);
+  if (withPage) parts.push(`@ ${ex.page} (${ex.width})`);
   return parts.join(' ');
 };
 
-const examplesCell = (f) => {
-  const labels = f.examples.slice(0, MAX_EXAMPLES).map((ex) => exampleLabel(ex, f.page === null));
-  if (f.examples.length > MAX_EXAMPLES) labels.push(`ほか ${f.examples.length - MAX_EXAMPLES} 件`);
+// 1ページ (1幅) の行でなければ、例にページ・幅を添える
+const examplesCell = (g) => {
+  const labels = g.examples.slice(0, MAX_EXAMPLES).map((ex) => exampleLabel(ex, g.count > 1 || !g.pages.length));
+  if (g.examples.length > MAX_EXAMPLES) labels.push(`ほか ${g.examples.length - MAX_EXAMPLES} 件`);
   return labels.join('; ');
 };
 
-const findingTables = (findings) => {
-  const ids = [...new Set(findings.map((f) => f.id))];
+// 2件以上まとめた行は「N ページ・幅」とページの一覧 (先頭5件)。全部の幅に出ていないページには幅を添える。
+// 見える指摘の行に見えない文字だけの指摘が混ざっていれば、見える文字が出ている幅を添えて、見えない分の数を書き足す
+const pagesCell = (g) => {
+  if (!g.pages.length) return 'サイト全体';
+  if (g.count === 1) return g.pages[0];
+  // ページ・幅ごとの hiddenOnly。JSON から読み直した groups には無いので、そのときは幅を添えない
+  const parts = partsOf(g) ?? [];
+  const hidden = g.hiddenOnly ? 0 : parts.filter((x) => x.hiddenOnly).length;
+  const label = (url) => {
+    if (!parts.length) return url;
+    const ws = new Set(parts.filter((x) => x.page === url && (g.hiddenOnly || !x.hiddenOnly)).map((x) => x.width));
+    if (!ws.size) return `${url} (見えない)`;
+    return ws.size === g.widths.length ? url : `${url} (${g.widths.filter((w) => ws.has(w)).join('・')})`;
+  };
+  const list = g.pages.slice(0, MAX_PAGES).map(label).join('・');
+  const more = g.pages.length > MAX_PAGES ? ` ほか ${g.pages.length - MAX_PAGES} 件` : '';
+  return `${g.count} ページ・幅${hidden ? ` (うち見えない文字だけ ${hidden})` : ''}: ${list}${more}`;
+};
+
+const findingTables = (groups) => {
+  const ids = [...new Set(groups.map((g) => g.id))];
   return ids.flatMap((id) => {
-    const list = findings.filter((f) => f.id === id);
+    const list = groups.filter((g) => g.id === id);
     return [
       { heading: `${id} ${TITLES[id]} (${list.length} 件)`, level: 2 },
       {
         header: ['ページ', '幅', '値', '説明', '例'],
-        rows: list.map((f) => [f.page ?? 'サイト全体', f.width ?? '-', f.value, f.message, examplesCell(f)]),
+        rows: list.map((g) => [pagesCell(g), g.widths.join('・') || '-', g.value, g.message, examplesCell(g)]),
       },
     ];
   });
@@ -42,9 +65,9 @@ const findingTables = (findings) => {
 
 // 見出し ({heading, level})・表 ({header, rows})・文 ({text}) の並び
 function blocks(result) {
-  const { summary, findings, pages, errors, widths } = result;
-  const shown = findings.filter((f) => !f.hiddenOnly);
-  const hidden = findings.filter((f) => f.hiddenOnly);
+  const { summary, groups, pages, errors, widths } = result;
+  const shown = groups.filter((g) => !g.hiddenOnly);
+  const hidden = groups.filter((g) => g.hiddenOnly);
   const out = [
     { heading: `サイト全体の数字 (${new Set(pages.map((p) => p.url)).size} ページ、幅 ${widths.join('・')})`, level: 1 },
     {
