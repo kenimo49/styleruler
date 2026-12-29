@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { measure } from './page/measure.js';
 import { scrollThrough } from './page/scroll.js';
+import { readTheme } from './page/theme.js';
 import { isLocal } from './url.js';
 
 const VIEWPORT_HEIGHT = 800;
@@ -32,7 +33,9 @@ export async function measurePages(urls, { widths, delay }) {
           const res = await page.goto(url, { waitUntil: 'load' });
           await page.evaluate(scrollThrough);
           const m = await page.evaluate(measure);
-          pages.push({ url, width, status: res ? res.status() : null, ...m });
+          // テーマは測った後に読む (値を解かせる要素を <html> に置くので)
+          const theme = await page.evaluate(readTheme);
+          pages.push({ url, width, status: res ? res.status() : null, ...m, theme });
         } catch (e) {
           errors.push({ url, width, message: e.message.split('\n')[0] });
         } finally {

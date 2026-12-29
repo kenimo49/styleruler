@@ -8,7 +8,7 @@ Count the style drift your pages actually render.
 
 AI っぽいかどうかは見ません。見るのは、そのサイトが自分の目盛りを守っているかと、ページ同士がそろっているかだけです。
 
-状態: 開発中 (段1)。設計は [docs/DESIGN.md](docs/DESIGN.md)。
+状態: 開発中 (段2)。設計は [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 使い方 (開発中)
 
@@ -20,11 +20,24 @@ sitemap のページが `--max-pages` を超えるときは、グループごと
 最初の階層が言語の接頭辞 (`/ja/`・`/pt-br/` など) なら2階層目まで (`/ja/learn/`) で、言語ごとに均等に回します。
 `--group-depth <n>` を付けると言語は見ず、先頭から n 階層までで分けます。
 
-画面だけで測れる観点 (F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 P1、[docs/DESIGN.md](docs/DESIGN.md) §3) を判定して、
-既定は端末の表、`--markdown` は Markdown の表、`--json` は計測結果に `summary`・`findings`・`groups` を足した JSON で出します。
+画面だけで測れる観点 (F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 P1) と、ページが読み込んだ CSS のテーマ (CSS 変数) を使う観点
+(T2 T3 C3 C4) を判定して ([docs/DESIGN.md](docs/DESIGN.md) §3)、既定は端末の表、`--markdown` は Markdown の表、
+`--json` は計測結果に `summary`・`findings`・`groups` を足した JSON で出します。
 `findings` は指摘1件ずつ (ページ・幅ごと)、`groups` は同じ観点・同じ値でページ・幅だけが違う指摘を1つにまとめたもので
 (F7 は 12px 未満の値ごと)、表はまとめた指摘を1行ずつ出します。
-F3 の目盛りは既定で Tailwind の段 (12/14/16/18/20/24/30/36/48/60/72/96/128px)。`--scale` (px、カンマ区切り) で差し替えます。
+
+テーマは、各ページ・幅で `<html>` に効いている `--*` の計算値で読み、色 (`theme.colors`、rgb())、文字サイズの目盛り
+(`theme.sizes`、名前に text・font・fs・size・leading を含み font-size になる値、px)、長さ (`theme.lengths`、px・rem・em) に分けます。
+Tailwind・UnoCSS の内部の値 (`--tw-*`・`--un-*`) は入れません。中を読めないシート (別オリジンで CORS なし、file:// のページの `<link>`) は
+`theme.skipped` に URL を残します。テーマに色・文字サイズの定義が無ければ T2 で知らせます。
+文字サイズは、テーマに目盛りがあれば T3 (テーマの目盛りに無いサイズ)、無ければ F3 で見ます。
+F3 の目盛りは既定で Tailwind の段 (12/14/16/18/20/24/30/36/48/60/72/96/128px)。`--scale` (px、カンマ区切り) を付けると、テーマに目盛りがあっても
+その目盛りの F3 で見ます。C3 はテーマの色に無い文字色です。
+
+C4 は、画面に出た文字色 × 背景色の組ごとの WCAG の比で、4.5 未満 (24px 以上か 18.66px 以上の太字は 3 未満) の組を1件ずつ出します。
+背景色は祖先を辿って最初の不透明な背景色 (無ければ白) で、透明度のある色は重ねてから比べます。背景画像・グラデーションの上と、
+後ろに祖先でない層 (画像・動画・canvas・svg、背景のある要素、位置を決めて置いた `::before`・`::after`) が重なる字は判定せず、
+字数を `summary.c4Skipped` に出します。
 
 終了コード: 0 = 指摘なし / 2 = 指摘あり / 1 = 測れなかったページがある
 

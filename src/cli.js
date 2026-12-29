@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { analyze, DEFAULT_SCALE } from './analyze.js';
+import { analyze } from './analyze.js';
 import { formatMarkdown, formatTable } from './report.js';
 import { measurePages } from './run.js';
 import { readSitemap, selectPages } from './sitemap.js';
@@ -56,7 +56,8 @@ function parse(argv) {
     maxPages: integer('max-pages', values['max-pages']),
     groupDepth: values['group-depth'] === undefined ? undefined : integer('group-depth', values['group-depth'], 1),
     delay: integer('delay', values.delay),
-    scale: values.scale === undefined ? DEFAULT_SCALE : values.scale.split(',').map((s) => positive('scale', s.trim())),
+    // 指定が無ければ undefined (テーマの目盛りか Tailwind の段を analyze が選ぶ)
+    scale: values.scale?.split(',').map((s) => positive('scale', s.trim())),
     json: values.json,
     markdown: values.markdown,
   };

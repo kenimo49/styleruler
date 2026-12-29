@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
@@ -43,8 +44,12 @@ export const SITEMAP_PATHS = pathsIn(['sitemap-0.xml', 'sitemap-1.xml']);
 // 言語の接頭辞があるサイトの sitemap (sitemap-lang.xml) に書かれたページのパス
 const LANG_SITEMAP_PATHS = pathsIn(['sitemap-lang.xml']);
 
+// テーマのサイト (fixtures/theme/) のファイルの種類
+const THEME_TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+
 // 127.0.0.1 の空きポートで fixtures を配る。sitemap の {{origin}} は locOrigin (既定はこのサーバ) に置き換える。
-// sitemap に書かれたページには basic.html を返し、それ以外は 404
+// sitemap に書かれたページには basic.html を返す。/theme/ の下は fixtures/theme/ のファイルを返し、
+// {{localhost}} はこのサーバを別のオリジン (localhost) で指す URL に置き換える。それ以外は 404
 export async function serve({ locOrigin } = {}) {
   let origin;
   const server = createServer((req, res) => {
@@ -53,6 +58,9 @@ export async function serve({ locOrigin } = {}) {
     if (SITEMAPS.includes(name)) {
       res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' });
       res.end(readFixture(name).replaceAll('{{origin}}', locOrigin ?? origin));
+    } else if (name.startsWith('theme/') && THEME_TYPES[extname(name)] && existsSync(new URL(name, fixtures))) {
+      res.writeHead(200, { 'content-type': THEME_TYPES[extname(name)] });
+      res.end(readFixture(name).replaceAll('{{localhost}}', `http://localhost:${server.address().port}`));
     } else if (SITEMAP_PATHS.includes(pathname) || LANG_SITEMAP_PATHS.includes(pathname)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(readFixture('basic.html'));

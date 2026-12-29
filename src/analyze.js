@@ -1,5 +1,5 @@
-// 計測結果 (cli の --json の version・widths・pages・errors) から、画面だけで測れる観点
-// (docs/DESIGN.md §3 の F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 P1) を判定する。ブラウザは使わない。
+// 計測結果 (cli の --json の version・widths・pages・errors) から、画面とテーマで測れる観点
+// (docs/DESIGN.md §3 の T2 T3 F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 C3 C4 P1) を判定する。ブラウザは使わない。
 // 指摘は {id, page, width, value, message, hiddenOnly, examples}。サイト全体の指摘は page・width が null。
 // hiddenOnly は、見えない文字を除くと出なくなる指摘。
 // groups は、同じ id・value で page・width だけが違う指摘をまとめたもの
@@ -17,8 +17,10 @@ const BODY_MIN_JA = 0.5;
 const BODY_LINE_HEIGHT = [1.5, 2.0]; // J2
 const MAX_LINE_CHARS = 40; // J3
 const NEAR_COLOR_DE = 3; // C2
+const MIN_CONTRAST = 4.5; // C4
+const MIN_CONTRAST_LARGE = 3; // C4 の大きい字 (24px 以上か 18.66px 以上の太字。src/page/measure.js で分ける)
 const FLOAT_RATIO = 1.5; // P1
-const ERROR_STATUS = 400; // P1 で比べないページ
+const ERROR_STATUS = 400; // P1 で比べないページ。T2 (テーマの有無) の決め手にもしない
 const MAX_BODY_EXAMPLES = 5;
 const MAX_GROUP_EXAMPLES = 5;
 
@@ -27,6 +29,7 @@ const SUMMARY = { fontSizes: 'fontSize', fontFamilies: 'fontFamily', combos: 'co
 
 const px = (v) => parseFloat(v);
 const byPx = (a, b) => px(a) - px(b);
+const samePx = (a, b) => Math.abs(px(a) - px(b)) < 0.01;
 const round = (n) => Number(n.toFixed(2));
 const percent = (n) => `${n.toFixed(1)}%`;
 
@@ -141,13 +144,15 @@ const parseColor = (c) => {
   return m && { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), alpha: m[4] === undefined ? 1 : Number(m[4]) };
 };
 
+// sRGB の成分 (0〜255) → 線形
+const linear = (c) => {
+  const v = c / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+};
+
 // sRGB → CIE Lab (D65)
 const toLab = ({ r, g, b }) => {
-  const lin = (c) => {
-    const v = c / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  };
-  const [R, G, B] = [lin(r), lin(g), lin(b)];
+  const [R, G, B] = [linear(r), linear(g), linear(b)];
   const f = (t) => (t > (6 / 29) ** 3 ? Math.cbrt(t) : t / (3 * (6 / 29) ** 2) + 4 / 29);
   const x = f((0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047);
   const y = f(0.2126729 * R + 0.7151522 * G + 0.072175 * B);
@@ -158,12 +163,23 @@ const toLab = ({ r, g, b }) => {
 // CIE76
 const deltaE = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 
+// WCAG 2 のコントラスト比
+const luminance = ({ r, g, b }) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+// C4 の文字色 × 背景色の組 (src/page/measure.js の colorPair)。大きい字は " (large)" 付き。背景の分からない字の組は当たらない
+const COLOR_PAIR = /^(rgb\([^)]*\)) on (rgb\([^)]*\))( \(large\))?$/;
+
 const isJapaneseBody = (b) => b.chars >= BODY_MIN_CHARS && b.jaRatio >= BODY_MIN_JA;
 
 // 1行の字数 = min(要素の字数, 内容の幅 ÷ font-size)
 const lineChars = (b) => Math.min(b.chars, Math.floor(b.contentWidth / px(b.fontSize)));
 
-export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
+// scale は --scale の目盛り (px)。無ければテーマの文字サイズの目盛り (T3)、それも無ければ Tailwind の段 (F3)
+export function analyze(result, { scale } = {}) {
   const { pages } = result;
   const findings = [];
   // 指摘 → まとめる単位 (無ければ指摘そのもの)。more は単位ごとの上書きで、F7 は 12px 未満の値ごとに分ける
@@ -182,6 +198,29 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
   for (const [key, prop] of Object.entries(SUMMARY)) summary[key] = Object.keys(siteOf(prop).all).length;
   summary.pageMax = Object.fromEntries(Object.entries(SUMMARY).map(([key, prop]) => (
     [key, Math.max(0, ...pages.map((p) => Object.keys(countsOf(p, prop)).length))])));
+  summary.c4Skipped = 0; // C4 で判定しなかった字数 (背景画像・グラデーションの上、後ろに層が重なる字)
+
+  // テーマ (src/page/theme.js)。theme の無いページ (段1 の計測結果など) だけなら T2・T3・C3 は見ない。
+  // T3・C3 はページ (幅) ごとに、そのページのテーマの値 (無ければサイト全体の値) と比べる
+  const themed = pages.filter((p) => p.theme);
+  const themeOf = (p, key) => Object.values(p.theme?.[key] ?? {});
+  const theme = Object.fromEntries(['colors', 'sizes'].map((key) => [key, [...new Set(themed.flatMap((p) => themeOf(p, key)))]]));
+  const pageTheme = (p, key) => (themeOf(p, key).length ? themeOf(p, key) : theme[key]);
+  const offTheme = (id, prop, values, key, same, label) => {
+    for (const v of values) {
+      const off = pages.filter((p) => v in countsOf(p, prop) && !pageTheme(p, key).some((t) => same(v, t)));
+      if (!off.length) continue;
+      findings.push(finding(id, null, v, `${label} (${off.length} ページ・幅に出ている)`,
+        !off.some((p) => v in countsOf(p, prop, true)), siteExamples(off, prop, v)));
+    }
+  };
+
+  // T2: テーマに色・文字サイズの定義が無い。status 400 以上のページしかテーマを読んでいなければ決めない
+  if (themed.some((p) => !(p.status >= ERROR_STATUS))) {
+    for (const [key, what] of [['colors', '色'], ['sizes', '文字サイズ']]) {
+      if (!theme[key].length) findings.push(finding('T2', null, key, `テーマに${what}の定義が無いので、揃えようがない`, false, []));
+    }
+  }
 
   // F1: 1ページ (1幅) のサイズの種類
   for (const p of pages) {
@@ -204,12 +243,17 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
     }
   }
 
-  // F3: 目盛りに無いサイズ
-  for (const v of sizes) {
-    if (scale.some((s) => Math.abs(px(v) - s) < 0.01)) continue;
-    const examples = siteExamples(pages, 'fontSize', v);
-    findings.push(finding('F3', null, v, `目盛りに無いサイズ (${examples.length} ページ・幅に出ている)`,
-      hiddenOnly('fontSize', v), examples));
+  // T3: テーマの文字サイズの目盛りに無いサイズ。--scale が無く、テーマに目盛りがあるときは F3 の代わりにこちら
+  if (scale === undefined && theme.sizes.length) {
+    offTheme('T3', 'fontSize', sizes, 'sizes', samePx, 'テーマの目盛りに無いサイズ');
+  } else {
+    // F3: 目盛り (--scale、無ければ Tailwind の段) に無いサイズ
+    for (const v of sizes) {
+      if ((scale ?? DEFAULT_SCALE).some((s) => samePx(v, s))) continue;
+      const examples = siteExamples(pages, 'fontSize', v);
+      findings.push(finding('F3', null, v, `目盛りに無いサイズ (${examples.length} ページ・幅に出ている)`,
+        hiddenOnly('fontSize', v), examples));
+    }
   }
 
   // F4: サイト全体の書体の種類
@@ -310,6 +354,35 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
         hiddenOnly('color', a.value) || hiddenOnly('color', b.value),
         siteExamples(pages, 'color', a.value, b.value)));
     }
+  }
+
+  // C3: テーマの色に無い文字色 (透明度まで同じ色だけを一致とみなす)。テーマに色が無ければ T2 だけ
+  if (theme.colors.length) {
+    offTheme('C3', 'color', Object.keys(siteOf('color').all).sort(), 'colors', (a, b) => a === b, 'テーマの色に無い文字色');
+  }
+
+  // C4: 文字色 × 背景色の組ごとのコントラスト。4.5 未満 (大きい字は 3 未満) の組を、比の低い順にサイト全体で1件ずつ
+  const pairs = new Map();
+  for (const [key, n] of Object.entries(siteOf('colorPair').all)) {
+    const m = key.match(COLOR_PAIR);
+    if (!m) {
+      summary.c4Skipped += n;
+      continue;
+    }
+    const pair = `${m[1]} on ${m[2]}`;
+    if (!pairs.has(pair)) pairs.set(pair, { pair, ratio: contrast(parseColor(m[1]), parseColor(m[2])), normal: [], large: [] });
+    pairs.get(pair)[m[3] ? 'large' : 'normal'].push(key);
+  }
+  const lowContrast = [...pairs.values()]
+    .map((x) => ({ ...x, normal: x.ratio < MIN_CONTRAST ? x.normal : [], large: x.ratio < MIN_CONTRAST_LARGE ? x.large : [] }))
+    .filter((x) => x.normal.length || x.large.length)
+    .sort((a, b) => a.ratio - b.ratio || (a.pair < b.pair ? -1 : 1));
+  for (const { pair, ratio, normal, large } of lowContrast) {
+    const keys = [...normal, ...large];
+    const n = pages.filter((p) => keys.some((k) => k in countsOf(p, 'colorPair'))).length;
+    const min = normal.length ? `${MIN_CONTRAST}:1 未満` : `大きい字で ${MIN_CONTRAST_LARGE}:1 未満`;
+    findings.push(finding('C4', null, pair, `コントラスト ${ratio.toFixed(2)}:1 (${min}、${n} ページ・幅に出ている)`,
+      keys.every((k) => hiddenOnly('colorPair', k)), siteExamples(pages, 'colorPair', ...keys)));
   }
 
   // P1: 組み合わせの数が、同じ幅のページの中央値の 1.5 倍を超える。status 400 以上のページは比べない

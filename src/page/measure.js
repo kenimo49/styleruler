@@ -1,12 +1,19 @@
 // ページの中で動く関数。page.evaluate(measure) で渡すので、外の変数を使わないこと。
 // <body> の中の文字を全部 (見えない文字・placeholder も) 文字数で重みづけして数える。
 export function measure() {
-  const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight'];
+  const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight', 'colorPair'];
   const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg']);
   const MAX_EXAMPLES = 5;
   // 日本語の本文 (J2・J3): かな・漢字が文字の半分以上で、30 字以上ある箱。analyze.js と同じ基準
   const BODY_MIN_CHARS = 30;
   const BODY_MIN_JA = 0.5;
+  // C4 の大きい字 (24px 以上か 18.66px 以上の太字)。analyze.js と同じ基準
+  const LARGE_PX = 24;
+  const LARGE_BOLD_PX = 18.66;
+  const BOLD = 700;
+  // C4 で、背景色・背景画像のほかに、文字の後ろに敷かれているかもしれない要素
+  const MEDIA = new Set(['img', 'video', 'canvas', 'svg']);
+  const OVERLAP_PX = 1; // これ以下の重なり (隣り合う箱の端) は重なりとみなさない
   const JA = /[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Han}ー]/gu;
   const byProp = () => Object.fromEntries(PROPS.map((p) => [p, {}]));
   const stats = byProp(), hiddenStats = byProp(), examples = byProp();
@@ -64,6 +71,105 @@ export function measure() {
     return el.localName + [...el.classList].slice(0, 3).map((c) => '.' + CSS.escape(c)).join('');
   };
 
+  // C4: 文字色 × 背景色の組 ("rgb(…) on rgb(…)"、大きい字は " (large)" を足す)。
+  // 背景色は、要素から祖先へ辿って透明でない背景色を重ねていき、不透明な色で止める (無ければ白)。
+  // 文字色に透明度があれば、その背景に重ねる。背景画像・グラデーションの上と、後ろに祖先でない層が重なる文字は
+  // 判定しない ("rgb(…) on (unknown)")
+  const parseRgb = (c) => {
+    const m = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/);
+    return m && { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+  };
+  const over = (top, under) => {
+    const mix = (k) => top[k] * top.a + under[k] * (1 - top.a);
+    return { r: mix('r'), g: mix('g'), b: mix('b'), a: 1 };
+  };
+  const rgbOf = ({ r, g, b }) => `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
+  const WHITE = { r: 255, g: 255, b: 255, a: 1 };
+
+  // {color: 重ねた背景色, base: 不透明な背景色を取った要素 (無ければ <html>)}。背景画像・グラデーションの上は null
+  const bgCache = new Map();
+  const backgroundOf = (el) => {
+    if (bgCache.has(el)) return bgCache.get(el);
+    const cs = getComputedStyle(el);
+    const box = cs.display !== 'contents';
+    const c = box ? parseRgb(toRgb(cs.backgroundColor)) : null;
+    let v;
+    if (box && cs.backgroundImage !== 'none') v = null;
+    else if (c && c.a === 1) v = { color: c, base: el };
+    else {
+      const under = el.parentElement ? backgroundOf(el.parentElement) : { color: WHITE, base: el };
+      v = under && c && c.a > 0 ? { color: over(c, under.color), base: under.base } : under;
+    }
+    bgCache.set(el, v);
+    return v;
+  };
+
+  // 文字に重なるかもしれない層: 画像・動画・canvas・svg、背景色・背景画像のある要素、位置を決めて置いた ::before・::after
+  const shown = (cs) => cs.visibility === 'visible' && cs.opacity !== '0';
+  const paints = (cs) => cs.backgroundImage !== 'none' || parseRgb(toRgb(cs.backgroundColor))?.a > 0;
+  const rectsOf = (list) => [...list].filter((r) => r.width > 0 && r.height > 0);
+  // ::before・::after の矩形は計算値の位置と大きさから出す (transform は見ない)。
+  // fixed は画面の左上から、absolute は位置を決めた祖先の padding の箱 (無ければ文書の左上) から
+  const pseudoRect = (el, ps) => {
+    const n = (v) => parseFloat(v) || 0;
+    let x = 0, y = 0;
+    if (ps.position === 'absolute') {
+      let cb = el;
+      while (cb && getComputedStyle(cb).position === 'static') cb = cb.parentElement;
+      const r = cb ? cb.getBoundingClientRect() : { left: -scrollX, top: -scrollY };
+      const s = cb ? getComputedStyle(cb) : {};
+      x = r.left + n(s.borderLeftWidth);
+      y = r.top + n(s.borderTopWidth);
+    }
+    const extra = (a, b) => (ps.boxSizing === 'border-box' ? 0
+      : n(ps[`padding${a}`]) + n(ps[`padding${b}`]) + n(ps[`border${a}Width`]) + n(ps[`border${b}Width`]));
+    const left = x + n(ps.left) + n(ps.marginLeft);
+    const top = y + n(ps.top) + n(ps.marginTop);
+    const width = n(ps.width) + extra('Left', 'Right');
+    const height = n(ps.height) + extra('Top', 'Bottom');
+    return { left, top, right: left + width, bottom: top + height, width, height };
+  };
+  let layers;
+  const layersOf = () => {
+    if (layers) return layers;
+    layers = [];
+    for (const el of document.querySelectorAll('*')) {
+      const rects = rectsOf(el.getClientRects());
+      if (!rects.length) continue;
+      const cs = getComputedStyle(el);
+      if (shown(cs) && (MEDIA.has(el.localName) || paints(cs))) layers.push({ el, rects });
+      for (const which of ['::before', '::after']) {
+        const ps = getComputedStyle(el, which);
+        if (ps.content === 'none' || ps.content === 'normal' || ps.display === 'none'
+          || (ps.position !== 'absolute' && ps.position !== 'fixed') || !shown(ps) || !paints(ps)) continue;
+        const box = rectsOf([pseudoRect(el, ps)]);
+        if (box.length) layers.push({ el, rects: box, pseudo: true });
+      }
+    }
+    return layers;
+  };
+  const overlaps = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > OVERLAP_PX
+    && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > OVERLAP_PX;
+  // 背景色を取った要素 (base) の中で、文字の祖先でも子孫でもない層 (::before・::after はどの要素のものでも) が文字に重なるか
+  const covered = (el, rects, base) => layersOf().some((l) => l.rects.some((a) => rects.some((b) => overlaps(a, b)))
+    && base.contains(l.el) && (l.pseudo || !(l.el.contains(el) || el.contains(l.el))));
+  // 文字の矩形 (行ごと)。placeholder は入力欄の矩形
+  const range = document.createRange();
+  const textRects = (node) => {
+    if (node.nodeType !== Node.TEXT_NODE) return rectsOf(node.getClientRects());
+    range.selectNodeContents(node);
+    return rectsOf(range.getClientRects());
+  };
+  const pairOf = (el, cs, node) => {
+    const color = toRgb(cs.color);
+    const fg = parseRgb(color);
+    const bg = backgroundOf(el);
+    if (!fg || !bg || covered(el, textRects(node), bg.base)) return `${color} on (unknown)`;
+    const fs = parseFloat(cs.fontSize);
+    const large = fs >= LARGE_PX || (fs >= LARGE_BOLD_PX && Number(cs.fontWeight) >= BOLD);
+    return `${rgbOf(fg.a < 1 ? over(fg, bg.color) : fg)} on ${rgbOf(bg.color)}${large ? ' (large)' : ''}`;
+  };
+
   // 行間は line-height ÷ font-size。指定が無ければ normal のまま
   const lineHeightOf = (cs) => {
     const px = parseFloat(cs.fontSize);
@@ -89,7 +195,8 @@ export function measure() {
     blocks.set(block, b);
   };
 
-  const record = (el, cs, text, hidden, placeholder) => {
+  // node は文字の矩形を取るノード (テキストノード、placeholder は入力欄)
+  const record = (el, cs, text, hidden, placeholder, node) => {
     const chars = [...text];
     const n = chars.length;
     const fs = cs.fontSize;
@@ -104,6 +211,7 @@ export function measure() {
       color: toRgb(cs.color),
       combo: `${fs}/${cs.fontWeight}/${family}`,
       sizeLineHeight: `${fs}/${lh}`,
+      colorPair: pairOf(el, cs, node),
     };
     totalChars += n;
     if (hidden) hiddenChars += n;
@@ -127,7 +235,7 @@ export function measure() {
       if ((n.localName === 'input' || n.localName === 'textarea') && n.getAttribute('placeholder')) {
         // 値が入っていれば placeholder は出ないので、見えない文字として数える
         const hidden = isHidden(n) || n.value !== '';
-        record(n, getComputedStyle(n, '::placeholder'), n.getAttribute('placeholder'), hidden, true);
+        record(n, getComputedStyle(n, '::placeholder'), n.getAttribute('placeholder'), hidden, true, n);
       }
       continue;
     }
@@ -135,7 +243,7 @@ export function measure() {
     const el = n.parentElement;
     if (!text || !el) continue;
     const hidden = isHidden(el);
-    record(el, getComputedStyle(el), text, hidden, false);
+    record(el, getComputedStyle(el), text, hidden, false, n);
     addToBlock(el, text, hidden);
   }
 
