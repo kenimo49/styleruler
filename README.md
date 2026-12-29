@@ -13,10 +13,14 @@ AI っぽいかどうかは見ません。見るのは、そのサイトが自�
 ## 使い方 (開発中)
 
 ```
-styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000] --json
+styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000] [--scale 12,14,16,...] [--json | --markdown]
 ```
 
-今はページごとの集計 (文字サイズ・書体・太さ・行間・字間・色・その組み合わせを文字数で数えたもの) を JSON で出すところまでです。
+画面だけで測れる観点 (F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 P1、[docs/DESIGN.md](docs/DESIGN.md) §3) を判定して、
+既定は端末の表、`--markdown` は Markdown の表、`--json` は計測結果に `summary` と `findings` を足した JSON で出します。
+F3 の目盛りは既定で Tailwind の段 (12/14/16/18/20/24/30/36/48/60/72/96/128px)。`--scale` (px、カンマ区切り) で差し替えます。
+
+終了コード: 0 = 指摘なし / 2 = 指摘あり / 1 = 測れなかったページがある
 
 ## License
 

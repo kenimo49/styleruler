@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { fixture, runCli } from './helpers.js';
 
-const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo'];
+const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight'];
 const FILES = ['basic.html', 'hidden.html', 'colors.html', 'lazy.html'];
 
 let run;
@@ -19,16 +19,16 @@ before(async () => {
   run = await runCli([...FILES.map(fixture), '--delay', '600000', '--json']);
 }, { timeout: 60_000 });
 
-test('--json で version・generatedAt・widths・pages・errors の形を出し、終了コードは 0', () => {
-  assert.equal(run.code, 0, run.stderr);
+test('--json で version・generatedAt・widths・pages・errors・summary・findings の形を出し、指摘があるので終了コードは 2', () => {
+  assert.equal(run.code, 2, run.stderr);
   const r = run.json;
-  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors']);
+  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings']);
   assert.equal(r.version, 1);
   assert.match(r.generatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   assert.deepEqual(r.widths, [1366, 390]);
   assert.deepEqual(r.errors, []);
   for (const p of r.pages) {
-    assert.deepEqual(Object.keys(p), ['url', 'width', 'status', 'totalChars', 'hiddenChars', 'stats', 'hiddenStats', 'examples']);
+    assert.deepEqual(Object.keys(p), ['url', 'width', 'status', 'totalChars', 'hiddenChars', 'stats', 'hiddenStats', 'examples', 'bodyTexts']);
     assert.equal(p.status, 200);
     for (const key of ['stats', 'hiddenStats', 'examples']) assert.deepEqual(Object.keys(p[key]), PROPS);
   }

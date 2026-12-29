@@ -32,7 +32,7 @@ test('max を超えると、最初の階層ごとに辞書順で1件ずつ均等
 
 test('sitemap index から子の sitemap を辿り、全ページを測る (127.0.0.1 は間隔を空けない)', { timeout: 60_000 }, async () => {
   const r = await runCli(['--sitemap', `${server.origin}/sitemap-index.xml`, '--widths', '1366', '--delay', '600000', '--json']);
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.code, 2, r.stderr);
   assert.deepEqual(urlsOf(r), at(...[...SITEMAP_PATHS].sort()));
   assert.equal(urlsOf(r).length, 8);
   assert.equal(r.stderr, '');
@@ -43,7 +43,7 @@ test('--max-pages を超えるときは、最初の階層ごとに均等に、�
   const args = ['--sitemap', `${server.origin}/sitemap-index.xml`, '--max-pages', '5', '--widths', '1366', '--json'];
   const first = await runCli(args);
   const second = await runCli(args);
-  assert.equal(first.code, 0, first.stderr);
+  assert.equal(first.code, 2, first.stderr);
   assert.deepEqual(urlsOf(first), at('/', '/about/', '/learn/', '/learn/a/', '/words/y/'));
   assert.deepEqual(urlsOf(second), urlsOf(first));
 });
@@ -52,7 +52,7 @@ test('127.0.0.1 から取った sitemap は、<loc> の origin を sitemap の o
   const other = await serve({ locOrigin: 'http://localhost:1' });
   try {
     const r = await runCli(['--sitemap', `${other.origin}/sitemap-index.xml`, '--max-pages', '0', '--widths', '1366', '--json']);
-    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.code, 2, r.stderr);
     assert.deepEqual(urlsOf(r), [...SITEMAP_PATHS].sort().map((p) => other.origin + p));
     const lines = r.stderr.trim().split('\n');
     assert.equal(lines.length, 1);
