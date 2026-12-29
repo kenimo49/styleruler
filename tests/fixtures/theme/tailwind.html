@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Tailwind v4</title>
+<style>
+  /* Tailwind v4 の出力の形: テーマには使ったクラス (text-sm・text-2xl) の変数しか出ず、--text-base は無い。
+     本文は文字サイズを指定せず、<html> の既定 (16px) のまま */
+  @layer theme {
+    :root, :host { --text-sm: 0.875rem; --text-2xl: 1.5rem; --color-ink: #333333; }
+  }
+  body { margin: 0; font-family: sans-serif; color: var(--color-ink); }
+  .text-sm { font-size: var(--text-sm); }
+  .text-2xl { font-size: var(--text-2xl); }
+  .date { font-size: 13px; } /* テーマの目盛りにも <html> の文字サイズにも無い */
+</style>
+</head>
+<body>
+  <h1 class="text-2xl">見出し</h1>
+  <p>本文の文字</p>
+  <p class="text-sm">注記の文字</p>
+  <p class="date">2026-12-30</p>
+</body>
+</html>

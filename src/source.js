@@ -10,7 +10,7 @@
 // findings は T5 (正規化すると同じか近い直書きの値) と、--min-token-ratio を下回る性質 (T1)。
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
-import { deltaE, NEAR_COLOR_DE, NEAR_SIZE_PX, toLab } from './analyze.js';
+import { deltaE, floor1, NEAR_COLOR_DE, NEAR_SIZE_PX, toLab } from './analyze.js';
 
 // 性質 (summary・counts のキーの順) と表の名前
 export const PROPERTIES = { color: '色', fontSize: '文字サイズ', lineHeight: '行間', spacing: '余白', radius: '角丸' };
@@ -475,7 +475,7 @@ function nearValues(files) {
           if (a.rgb.alpha !== b.rgb.alpha) continue;
           const de = deltaE(a.lab, b.lab);
           if (de >= NEAR_COLOR_DE) continue;
-          message = `ΔE ${de.toFixed(1)} の近い色 (${NEAR_COLOR_DE} 未満)`;
+          message = `ΔE ${floor1(de)} の近い色 (${NEAR_COLOR_DE} 未満)`;
         } else {
           if (a.unit !== b.unit || a.px === null) continue;
           const px = Math.abs(a.px - b.px);

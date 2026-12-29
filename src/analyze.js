@@ -32,6 +32,9 @@ const byPx = (a, b) => px(a) - px(b);
 const samePx = (a, b) => Math.abs(px(a) - px(b)) < 0.01;
 const round = (n) => Number(n.toFixed(2));
 const percent = (n) => `${n.toFixed(1)}%`;
+// しきい値と比べる値 (ΔE・コントラスト比) の表示。小数1桁に切り捨てて、しきい値未満の値がしきい値に見えないようにする
+// (2.98 → 2.9)。判定は生の値で行う
+export const floor1 = (n) => (Math.floor(n * 10) / 10).toFixed(1);
 
 // 最小〜最大 (同じなら1つ)
 const range = (xs, fmt = String) => {
@@ -209,14 +212,17 @@ export function analyze(result, { scale, only } = {}) {
   summary.c4Skipped = 0; // C4 で判定しなかった字数 (背景画像・グラデーションの上、後ろに層が重なる字)
 
   // テーマ (src/page/theme.js)。theme の無いページ (段1 の計測結果など) だけなら T2・T3・C3 は見ない。
-  // T3・C3 はページ (幅) ごとに、そのページのテーマの値 (無ければサイト全体の値) と比べる
+  // T3・C3 はページ (幅) ごとに、そのページのテーマの値 (無ければサイト全体の値) と比べる。
+  // T3 の目盛りには、そのページ・幅の <html> の文字サイズ (theme.rootFontSize) も入れる
+  // (Tailwind v4 は使ったクラスの変数しか出さないので、本文がブラウザの既定のままだと --text-base が無い)
   const themed = pages.filter((p) => p.theme);
   const themeOf = (p, key) => Object.values(p.theme?.[key] ?? {});
   const theme = Object.fromEntries(['colors', 'sizes'].map((key) => [key, [...new Set(themed.flatMap((p) => themeOf(p, key)))]]));
   const pageTheme = (p, key) => (themeOf(p, key).length ? themeOf(p, key) : theme[key]);
-  const offTheme = (id, prop, values, key, same, label) => {
+  const rootSize = (p) => (p.theme?.rootFontSize ? [p.theme.rootFontSize] : []);
+  const offTheme = (id, prop, values, valuesOf, same, label) => {
     for (const v of values) {
-      const off = pages.filter((p) => v in countsOf(p, prop) && !pageTheme(p, key).some((t) => same(v, t)));
+      const off = pages.filter((p) => v in countsOf(p, prop) && !valuesOf(p).some((t) => same(v, t)));
       if (!off.length) continue;
       findings.push(finding(id, null, v, `${label} (${off.length} ページ・幅に出ている)`,
         !off.some((p) => v in countsOf(p, prop, true)), siteExamples(off, prop, v)));
@@ -253,7 +259,7 @@ export function analyze(result, { scale, only } = {}) {
 
   // T3: テーマの文字サイズの目盛りに無いサイズ。--scale が無く、テーマに目盛りがあるときは F3 の代わりにこちら
   if (scale === undefined && theme.sizes.length) {
-    offTheme('T3', 'fontSize', sizes, 'sizes', samePx, 'テーマの目盛りに無いサイズ');
+    offTheme('T3', 'fontSize', sizes, (p) => [...pageTheme(p, 'sizes'), ...rootSize(p)], samePx, 'テーマの目盛りに無いサイズ');
   } else {
     // F3: 目盛り (--scale、無ければ Tailwind の段) に無いサイズ
     for (const v of sizes) {
@@ -358,7 +364,7 @@ export function analyze(result, { scale, only } = {}) {
       if (a.rgb.alpha !== b.rgb.alpha) continue;
       const de = deltaE(a.lab, b.lab);
       if (de >= NEAR_COLOR_DE) continue;
-      findings.push(finding('C2', null, `${a.value} / ${b.value}`, `ΔE ${de.toFixed(1)} の別の色 (${NEAR_COLOR_DE} 未満)`,
+      findings.push(finding('C2', null, `${a.value} / ${b.value}`, `ΔE ${floor1(de)} の別の色 (${NEAR_COLOR_DE} 未満)`,
         hiddenOnly('color', a.value) || hiddenOnly('color', b.value),
         siteExamples(pages, 'color', a.value, b.value)));
     }
@@ -366,7 +372,7 @@ export function analyze(result, { scale, only } = {}) {
 
   // C3: テーマの色に無い文字色 (透明度まで同じ色だけを一致とみなす)。テーマに色が無ければ T2 だけ
   if (theme.colors.length) {
-    offTheme('C3', 'color', Object.keys(siteOf('color').all).sort(), 'colors', (a, b) => a === b, 'テーマの色に無い文字色');
+    offTheme('C3', 'color', Object.keys(siteOf('color').all).sort(), (p) => pageTheme(p, 'colors'), (a, b) => a === b, 'テーマの色に無い文字色');
   }
 
   // C4: 文字色 × 背景色の組ごとのコントラスト。4.5 未満 (大きい字は 3 未満) の組を、比の低い順にサイト全体で1件ずつ
@@ -389,7 +395,7 @@ export function analyze(result, { scale, only } = {}) {
     const keys = [...normal, ...large];
     const n = pages.filter((p) => keys.some((k) => k in countsOf(p, 'colorPair'))).length;
     const min = normal.length ? `${MIN_CONTRAST}:1 未満` : `大きい字で ${MIN_CONTRAST_LARGE}:1 未満`;
-    findings.push(finding('C4', null, pair, `コントラスト ${ratio.toFixed(2)}:1 (${min}、${n} ページ・幅に出ている)`,
+    findings.push(finding('C4', null, pair, `コントラスト ${floor1(ratio)}:1 (${min}、${n} ページ・幅に出ている)`,
       keys.every((k) => hiddenOnly('colorPair', k)), siteExamples(pages, 'colorPair', ...keys)));
   }
 
