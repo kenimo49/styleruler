@@ -2,6 +2,7 @@
 // ページは (URL, 幅) で突き合わせる。http(s) は origin を除いた path+search、file:// はパスの違いを先頭の1か所の
 // 置き換えとみなす。status 400 以上のページは無いページとして扱う。
 // 値 (サイト全体の集合) と指摘のグループは、両方にあるページだけで作り直して比べる。
+// テーマを読む前の版の基準 (theme・stats.colorPair が無いページがある) とは、テーマ・色の組を使う観点を比べない。
 import { readFileSync } from 'node:fs';
 import { analyze, pageCount } from './analyze.js';
 
@@ -9,6 +10,9 @@ const ERROR_STATUS = 400; // 無いページとして扱う
 
 // 比べる値 (サイト全体の集合)
 export const VALUE_PROPS = ['fontSize', 'lineHeight', 'color', 'combo', 'sizeLineHeight'];
+
+// テーマ (theme) か色の組 (stats.colorPair) を使う観点
+export const THEME_CHECKS = ['T2', 'T3', 'C3', 'C4'];
 
 const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 
@@ -84,8 +88,11 @@ const valuesOf = (pages, prop) => new Set(pages.flatMap((p) => Object.keys(p.sta
 const byValue = (a, b) => parseFloat(a) - parseFloat(b) || (a < b ? -1 : a > b ? 1 : 0);
 const minus = (a, b) => [...a].filter((v) => !b.has(v)).sort(byValue);
 
+const hasTheme = (p) => isObject(p.theme) && isObject(p.stats.colorPair);
+
 // 基準 (読んだ --json) と今回の計測結果を比べる。
-// {added, removed, newGroups, pagesAdded, pagesRemoved, common} (common は両方にあるページ・幅の数)
+// {added, removed, newGroups, skippedChecks, pagesAdded, pagesRemoved, common} (common は両方にあるページ・幅の数)。
+// skippedChecks は、両方にある基準のページに theme・colorPair が無いページがあるときだけ (THEME_CHECKS を比べない)
 export function compareBaseline(base, result, { scale } = {}) {
   const basePages = base.pages.filter(comparable);
   const curPages = result.pages.filter(comparable);
@@ -120,13 +127,16 @@ export function compareBaseline(base, result, { scale } = {}) {
     }
     return !oldKeys.has(`${g.id} ${g.value}`);
   };
-  const newGroups = analyze({ pages: after }, { scale, only: grew }).groups.filter(isNew);
+  // 基準にテーマ・色の組の無いページがあれば、それを使う観点は比べない (前からあるずれが全部新しく見えるので)
+  const skipped = before.every(hasTheme) ? [] : THEME_CHECKS;
+  const newGroups = analyze({ pages: after }, { scale, only: grew }).groups.filter((g) => !skipped.includes(g.id) && isNew(g));
 
   const page = (p) => ({ url: p.url, width: p.width });
   return {
     added,
     removed,
     newGroups,
+    ...(skipped.length ? { skippedChecks: skipped } : {}),
     pagesAdded: curPages.filter((p) => !baseByKey.has(keyOf(p.url, p.width))).map(page),
     pagesRemoved: basePages.filter((p) => !curKeys.has(keyOf(p.url, p.width, replace))).map(page),
     common: after.length,

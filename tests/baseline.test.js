@@ -13,12 +13,27 @@ const PAGES = ['index.html', 'learn.html', 'article.html'];
 const WIDTHS = [1366, 390];
 const NOTHING = { fontSize: [], lineHeight: [], color: [], combo: [], sizeLineHeight: [] };
 const NOTE_15PX = (html) => html.replace('</main>', '<p style="font-size: 15px">十五ピクセルの注記です。</p></main>');
+const SKIPPED = ['T2', 'T3', 'C3', 'C4'];
+const SKIPPED_LINE = '基準にテーマの情報が無いので、T2・T3・C3・C4 は比べていません。基準を今の版で取り直してください';
 
-let dir, baseFile;
+let dir, baseFile, legacyFile;
 const site = (name, files = PAGES) => files.map((f) => join(dir, name, f));
 // (URL, 幅) の並び。計測結果の pages と同じ、幅ごとにページの順
 const pagesOf = (paths) => WIDTHS.flatMap((width) => paths.map((p) => ({ url: pathToFileURL(p).href, width })));
 const compare = (inputs, opts) => runCli([...inputs, '--baseline', baseFile, '--json'], opts);
+
+// テーマを読む前の版 (#7 より前) の --json の形にして dir/name に書く。ページの theme と、stats・hiddenStats・examples の colorPair を消す
+function writeLegacy(name, json) {
+  const pages = json.pages.map((p) => {
+    const q = structuredClone(p);
+    delete q.theme;
+    for (const key of ['stats', 'hiddenStats', 'examples']) delete q[key].colorPair;
+    return q;
+  });
+  const file = join(dir, name);
+  writeFileSync(file, JSON.stringify({ ...json, pages }));
+  return file;
+}
 
 // kusamitori の fixtures を dir/name に写し (main と PR の worktree の代わり)、edits のファイルを書き換える
 function copySite(name, edits = {}) {
@@ -42,6 +57,7 @@ before(async () => {
   assert.equal(base.code, 2, base.stderr);
   baseFile = join(dir, 'base.json');
   writeFileSync(baseFile, base.stdout);
+  legacyFile = writeLegacy('legacy.json', base.json);
 }, { timeout: 60_000 });
 
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -172,6 +188,48 @@ test('表 (既定) と --markdown は、最後に「基準との比較」の節 
   assert.ok(table.stdout.endsWith(`== 基準との比較 (${baseFile}) ==\n基準に無かった値・指摘はありません\n`), table.stdout);
 });
 
+test('基準のページに theme・colorPair が無い (テーマを読む前の版) と、T2・T3・C3・C4 は比べずに skippedChecks に出し、終了コードは 0', async () => {
+  const server = await serve();
+  try {
+    // kusamitori (file:// でシートを読めないので T2、薄い日付の C4) と、テーマのあるサイト (T3・C3・C4)
+    const theme = [`${server.origin}/theme/index.html`];
+    const themeBase = await runCli([...theme, '--json']);
+    const results = await Promise.all([
+      runCli([...site('same'), '--baseline', legacyFile, '--json']),
+      runCli([...theme, '--baseline', writeLegacy('legacy-theme.json', themeBase.json), '--json']),
+    ]);
+    for (const [i, r] of results.entries()) {
+      assert.equal(r.code, 0, r.stderr);
+      // 今回の指摘には出ているが、新しい指摘にはしない
+      const ids = new Set(r.json.groups.map((g) => g.id));
+      assert.ok([['T2', 'C4'], ['T3', 'C3', 'C4']][i].every((id) => ids.has(id)), [...ids].join(' '));
+      const { baseline } = r.json;
+      assert.deepEqual(baseline.skippedChecks, SKIPPED);
+      assert.deepEqual(baseline.newGroups, []);
+      assert.deepEqual([baseline.added, baseline.removed, baseline.pagesAdded, baseline.pagesRemoved], [NOTHING, NOTHING, [], []]);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('表と --markdown は、比べなかった観点を「基準との比較」の節の1行で知らせる', async () => {
+  const [md, table] = await Promise.all([
+    runCli([...site('same'), '--baseline', legacyFile, '--markdown'], { json: false }),
+    runCli([...site('added'), '--baseline', legacyFile], { json: false }),
+  ]);
+  assert.equal(md.code, 0, md.stderr);
+  assert.ok(md.stdout.endsWith(`## 基準との比較 (${legacyFile})\n\n${SKIPPED_LINE}\n\n基準に無かった値・指摘はありません\n`), md.stdout);
+
+  // 値の比較は変えないので、15px は増えた値・新しい指摘 (F3) に出て、終了コードは 2
+  assert.equal(table.code, 2, table.stderr);
+  const lines = table.stdout.split('\n');
+  const start = lines.indexOf(`== 基準との比較 (${legacyFile}) ==`);
+  assert.ok(start >= 0, table.stdout);
+  assert.deepEqual(lines.slice(start + 1, start + 4), [SKIPPED_LINE, '', '-- 増えた値 (3 件) --']);
+  assert.ok(lines.includes('-- 新しい指摘 (1 件) --'), table.stdout);
+});
+
 // ここから下は compareBaseline に計測結果を直接渡す (ブラウザを使わない)
 const TEXT = { fontSize: '16px', fontFamily: 'Noto Sans JP', fontWeight: '400', lineHeight: '1.75', color: 'rgb(51, 51, 51)', chars: 10 };
 
@@ -254,4 +312,27 @@ test('ページは (URL, 幅) の組で突き合わせ、file:// はパスの違
   );
   assert.equal(widths.common, 1);
   assert.deepEqual(widths.pagesAdded, [{ url: `${AFTER}/learn/?p=2`, width: 390 }, { url: `${AFTER}/learn/`, width: 1366 }]);
+});
+
+test('両方にある基準のページに1つでも theme か colorPair が無ければ T2・T3・C3・C4 を比べず、どちらもあれば比べる', () => {
+  const THEME = { colors: { '--color-ink': 'rgb(51, 51, 51)' }, sizes: { '--text-base': '16px' }, lengths: {}, rootFontSize: 16, skipped: [] };
+  const themed = (p) => ({ ...p, theme: THEME, stats: { ...p.stats, colorPair: {} } });
+  const two = (origin, texts) => [themed(page(`${origin}/`, texts)), themed(page(`${origin}/learn/`))];
+  // 今回はトップにテーマに無い 13px・青の字が出る
+  const now = two(AFTER, [{}, { fontSize: '13px', color: 'rgb(0, 0, 255)' }]);
+  const compared = diff(two(BEFORE), now);
+  assert.deepEqual(newOf(compared), [['T3', '13px'], ['C3', 'rgb(0, 0, 255)']]);
+  assert.equal('skippedChecks' in compared, false);
+
+  const [top, learn] = two(BEFORE);
+  for (const other of [{ ...learn, theme: undefined }, { ...learn, stats: { ...learn.stats, colorPair: undefined } }]) {
+    const skipped = diff([top, other], now);
+    assert.deepEqual(skipped.skippedChecks, SKIPPED);
+    assert.deepEqual(newOf(skipped), []);
+    // 値の比較は変えない
+    assert.deepEqual([skipped.added, skipped.removed], [compared.added, compared.removed]);
+    assert.deepEqual(skipped.added.fontSize, ['13px']);
+  }
+  // 両方に無いページ (消えたページ) の theme は見ない
+  assert.equal('skippedChecks' in diff([...two(BEFORE), page(`${BEFORE}/gone/`)], now), false);
 });
