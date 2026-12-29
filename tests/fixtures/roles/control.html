@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>操作の字があるページ</title>
+<style>
+  /* 本文 (p) は 16px/1.625。ボタン・label・summary・[role=button] (の中の字) は周りの行間 1.5 を受け継ぐが、操作に数えるので J1 にしない */
+  body { margin: 0; font-family: "Noto Sans JP", sans-serif; font-size: 16px; line-height: 1.5; }
+  p { line-height: 1.625; }
+  button, input { font: inherit; }
+  .font-bold { font-weight: 700; }
+</style>
+</head>
+<body>
+  <p>本文の行間は 1.625 です。</p>
+  <form>
+    <label class="font-bold">名前 <input placeholder="山田"></label>
+    <button id="submit">送る</button>
+    <span role="button"><b>消す</b></span>
+  </form>
+  <details open><summary class="flex">くわしく</summary><p>開いた中身は本文です。</p></details>
+</body>
+</html>

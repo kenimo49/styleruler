@@ -173,6 +173,18 @@ test('J1: stats.roleLineHeight があれば、同じ役割 (見出し・本文)�
   assert.deepEqual(of(hidden, 'J1').map((f) => f.hiddenOnly), [true]);
 });
 
+test('J1: 操作 (control) の字は数えない。操作どうしで行間が違っても、本文と行間が違っても出さない', () => {
+  const control = (lineHeight, selector) => ({ role: 'control', lineHeight, selector });
+  const r = run([page({ roles: true, texts: [{ lineHeight: '1.63' }, control('1.50', '#submit'), control('2.00', 'label')] })]);
+  assert.deepEqual(of(r, 'J1'), []);
+  assert.equal(r.summary.lineHeights, 3);
+  // 本文の J1 の例にも操作の字は入らない
+  const body = run([page({ roles: true, texts: [{ lineHeight: '1.63' }, { lineHeight: '2.00' }, control('1.50', '#submit')] })]);
+  assert.deepEqual(of(body, 'J1').map((f) => [f.value, f.examples.map((x) => x.value)]), [
+    ['16px (本文): 1.63 / 2.00', ['body 16px/1.63', 'body 16px/2.00']],
+  ]);
+});
+
 test('J1: stats.roleLineHeight の無い計測結果 (前の版の --json) では、今までどおり役割を見ずにサイズごとに数える', () => {
   const texts = [{ role: 'heading', lineHeight: '1.38', selector: 'h2' }, { lineHeight: '1.63' }];
   assert.deepEqual(of(run([page({ roles: true, texts })]), 'J1'), []);

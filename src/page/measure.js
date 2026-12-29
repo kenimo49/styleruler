@@ -11,9 +11,11 @@ export function measure() {
   const LARGE_PX = 24;
   const LARGE_BOLD_PX = 18.66;
   const BOLD = 700;
-  // J1 の見出しの太さ (これ以上の字は、見出しの中でなくても見出しに数える)
+  // J1 の見出しの太さ (ブロックがこれ以上の太さなら、見出しの中でなくても見出しに数える)
   const HEADING_WEIGHT = 600;
   const HEADING = /^h[1-6]$/;
+  // J1 で数えない操作 (自分か祖先がこれなら、周りの本文の行間を受け継いでいても操作に数える)
+  const CONTROL = 'button, input, textarea, select, option, label, summary, [role="button"]';
   // C4 で、背景色・背景画像のほかに、文字の後ろに敷かれているかもしれない要素
   const MEDIA = new Set(['img', 'video', 'canvas', 'svg']);
   const OVERLAP_PX = 1; // これ以下の重なり (隣り合う箱の端) は重なりとみなさない
@@ -188,11 +190,14 @@ export function measure() {
     blockCache.set(el, v);
     return v;
   };
-  // J1 の役割: いちばん近いブロックの祖先 (自分を含む) が h1〜h6 か [role=heading]、または太さ 600 以上なら見出し、ほかは本文
-  const roleOf = (el, cs) => {
+  // J1 の役割: 自分か祖先が button・input・label・summary などなら操作。
+  // いちばん近いブロックの祖先 (自分を含む) が h1〜h6 か [role=heading]、またはそのブロックの太さが 600 以上なら見出し
+  // (本文の段落の中の太字は本文)、ほかは本文
+  const roleOf = (el) => {
+    if (el.closest(CONTROL)) return 'control';
     const block = blockOf(el);
     return HEADING.test(block.localName) || block.getAttribute('role') === 'heading'
-      || Number(cs.fontWeight) >= HEADING_WEIGHT ? 'heading' : 'body';
+      || Number(getComputedStyle(block).fontWeight) >= HEADING_WEIGHT ? 'heading' : 'body';
   };
   const blocks = new Map();
   const addToBlock = (el, text, hidden) => {
@@ -220,7 +225,7 @@ export function measure() {
       color: toRgb(cs.color),
       combo: `${fs}/${cs.fontWeight}/${family}`,
       sizeLineHeight: `${fs}/${lh}`,
-      roleLineHeight: `${roleOf(el, cs)} ${fs}/${lh}`,
+      roleLineHeight: `${roleOf(el)} ${fs}/${lh}`,
       colorPair: pairOf(el, cs, node),
     };
     totalChars += n;

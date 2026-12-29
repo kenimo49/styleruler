@@ -12,7 +12,8 @@ const MAX_SIZES_PER_PAGE = 8; // F1
 export const NEAR_SIZE_PX = 0.5; // F2 (T5 も同じ)
 const MAX_FAMILIES = 3; // F4
 const SMALL_PX = 12; // F7
-// J1 の役割 (src/page/measure.js の roleLineHeight の "<役割> <サイズ>/<行間>") と、指摘での呼び名
+// J1 で比べる役割 (src/page/measure.js の roleLineHeight の "<役割> <サイズ>/<行間>") と、指摘での呼び名。
+// 操作 (control) は比べない
 export const ROLES = { heading: '見出し', body: '本文' };
 const BODY_MIN_CHARS = 30; // 日本語の本文 (src/page/measure.js と同じ基準)
 const BODY_MIN_JA = 0.5;
@@ -300,7 +301,7 @@ export function analyze(result, { scale, only } = {}) {
     })));
   }
 
-  // J1: 同じ役割 (見出し・本文)・同じサイズなのに行間が違う組 (行間の種類数は summary.lineHeights)。
+  // J1: 同じ役割 (見出し・本文)・同じサイズなのに行間が違う組 (行間の種類数は summary.lineHeights)。操作の字は数えない。
   // 役割つきの組 (stats.roleLineHeight) の無いページがあれば (前の版の計測結果)、今までどおり役割を見ずにサイズごとに比べる
   const roled = pages.every((p) => p.stats.roleLineHeight);
   const lhProp = roled ? 'roleLineHeight' : 'sizeLineHeight';
@@ -309,6 +310,7 @@ export function analyze(result, { scale, only } = {}) {
     const i = key.indexOf('/');
     const head = key.slice(0, i);
     const [role, size] = roled ? head.split(' ') : [null, head];
+    if (role && !Object.hasOwn(ROLES, role)) continue;
     if (!lineHeightsOf.has(head)) lineHeightsOf.set(head, { head, role, size, lhs: [] });
     lineHeightsOf.get(head).lhs.push(key.slice(i + 1));
   }
