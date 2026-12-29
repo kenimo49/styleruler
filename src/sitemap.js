@@ -61,29 +61,62 @@ export async function readSitemap(url) {
   return { pages, errors, replaced: [...replaced] };
 }
 
+// 言語コードの形 (ja・en・pt-br・zh-hant)
+const LANG = /^[a-z]{2}(-[a-z0-9]{2,8})?$/i;
+
+const segments = (url) => new URL(url).pathname.split('/').filter(Boolean);
+const levels = (segs) => (segs.length ? `/${segs.join('/')}/` : '/');
+
 // URL の最初の階層 (/learn/・/words/、トップは /)
 export function firstLevel(url) {
-  const seg = new URL(url).pathname.split('/').find(Boolean);
-  return seg ? `/${seg}/` : '/';
+  return levels(segments(url).slice(0, 1));
 }
 
-// max を超えるときは、最初の階層ごとに均等に選ぶ。各グループの中は URL の辞書順で先頭から、
-// グループ (これも辞書順) を順に1件ずつ取る。max が 0 なら全部。結果は辞書順。
-export function selectPages(urls, max) {
-  const all = [...new Set(urls)].sort();
-  if (!max || all.length <= max) return all;
+// URL の言語 (/ja/・/pt-br/)。最初の階層が言語コードの形でなければ / (接頭辞なしも1つの言語として数える)
+export function languageOf(url) {
+  const [seg = ''] = segments(url);
+  return LANG.test(seg) ? `/${seg}/` : '/';
+}
+
+// 選ぶときのグループ。depth を指定すれば先頭から depth 階層まで。指定しなければ、最初の階層が言語コードの形なら
+// 2階層目まで (/ja/learn/、言語のトップは /ja/)、それ以外は最初の階層 (/learn/、トップは /)
+export function groupOf(url, depth) {
+  const segs = segments(url);
+  return levels(segs.slice(0, depth ?? (LANG.test(segs[0] ?? '') ? 2 : 1)));
+}
+
+// keyOf で分けたグループの一覧。グループはキーの辞書順、各グループの中は urls の順のまま
+const groupBy = (urls, keyOf) => {
   const groups = new Map();
-  for (const url of all) {
-    const key = firstLevel(url);
+  for (const url of urls) {
+    const key = keyOf(url);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(url);
   }
-  const lists = [...groups.keys()].sort().map((key) => groups.get(key));
+  return [...groups.keys()].sort().map((key) => groups.get(key));
+};
+
+// 各一覧の先頭から、一覧を順に1件ずつ取った並び (max 件まで)
+const interleave = (lists, max) => {
+  const total = Math.min(max, lists.reduce((n, list) => n + list.length, 0));
   const picked = [];
-  for (let i = 0; picked.length < max; i++) {
+  for (let i = 0; picked.length < total; i++) {
     for (const list of lists) {
-      if (i < list.length && picked.length < max) picked.push(list[i]);
+      if (i < list.length && picked.length < total) picked.push(list[i]);
     }
   }
+  return picked;
+};
+
+// max を超えるときは、グループ (groupOf) ごとに均等に選ぶ。各グループの中は URL の辞書順で先頭から、
+// グループ (これも辞書順) を順に1件ずつ取る。言語の接頭辞があるサイトでは、言語 (辞書順) を順に1件ずつ回し、
+// 各言語の中でグループを順に1件ずつ回す。groupDepth を指定したら言語は見ず、その階層までのグループを順に回す。
+// max が 0 なら全部。結果は辞書順。
+export function selectPages(urls, max, { groupDepth } = {}) {
+  const all = [...new Set(urls)].sort();
+  if (!max || all.length <= max) return all;
+  const picked = groupDepth
+    ? interleave(groupBy(all, (url) => groupOf(url, groupDepth)), max)
+    : interleave(groupBy(all, languageOf).map((list) => interleave(groupBy(list, (url) => groupOf(url)), max)), max);
   return picked.sort();
 }
