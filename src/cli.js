@@ -6,8 +6,8 @@ import { measurePages } from './run.js';
 import { readSitemap, selectPages } from './sitemap.js';
 import { toPageUrl } from './url.js';
 
-const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000]'
-  + ' [--scale 12,14,16,...] [--json | --markdown]';
+const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>]'
+  + ' [--delay 3000] [--scale 12,14,16,...] [--json | --markdown]';
 
 class UsageError extends Error {}
 
@@ -35,6 +35,7 @@ function parse(argv) {
         sitemap: { type: 'string' },
         widths: { type: 'string', default: '1366,390' },
         'max-pages': { type: 'string', default: '30' },
+        'group-depth': { type: 'string' },
         delay: { type: 'string', default: '3000' },
         scale: { type: 'string' },
         json: { type: 'boolean', default: false },
@@ -53,6 +54,7 @@ function parse(argv) {
     sitemap: values.sitemap,
     widths,
     maxPages: integer('max-pages', values['max-pages']),
+    groupDepth: values['group-depth'] === undefined ? undefined : integer('group-depth', values['group-depth'], 1),
     delay: integer('delay', values.delay),
     scale: values.scale === undefined ? DEFAULT_SCALE : values.scale.split(',').map((s) => positive('scale', s.trim())),
     json: values.json,
@@ -78,7 +80,7 @@ async function main(argv) {
       const origin = new URL(opts.sitemap).origin;
       console.error(`styleruler: sitemap の <loc> の ${sm.replaced.join(', ')} を ${origin} に置き換えて開きます`);
     }
-    urls.push(...selectPages(sm.pages, opts.maxPages));
+    urls.push(...selectPages(sm.pages, opts.maxPages, { groupDepth: opts.groupDepth }));
   }
   const measured = await measurePages([...new Set(urls)], opts);
   const result = {

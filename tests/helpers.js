@@ -32,12 +32,16 @@ export function runCli(args, { json = true } = {}) {
   });
 }
 
-const SITEMAPS = ['sitemap-index.xml', 'sitemap-0.xml', 'sitemap-1.xml'];
+const SITEMAPS = ['sitemap-index.xml', 'sitemap-0.xml', 'sitemap-1.xml', 'sitemap-lang.xml'];
 const readFixture = (name) => readFileSync(new URL(name, fixtures), 'utf8');
-
-// sitemap の fixtures に書かれたページのパス
-export const SITEMAP_PATHS = [...new Set(SITEMAPS.slice(1)
+const pathsIn = (names) => [...new Set(names
   .flatMap((name) => [...readFixture(name).matchAll(/\{\{origin\}\}([^<]*)<\/loc>/g)].map((m) => m[1])))];
+
+// sitemap-index.xml から辿る sitemap の fixtures に書かれたページのパス
+export const SITEMAP_PATHS = pathsIn(['sitemap-0.xml', 'sitemap-1.xml']);
+
+// 言語の接頭辞があるサイトの sitemap (sitemap-lang.xml) に書かれたページのパス
+const LANG_SITEMAP_PATHS = pathsIn(['sitemap-lang.xml']);
 
 // 127.0.0.1 の空きポートで fixtures を配る。sitemap の {{origin}} は locOrigin (既定はこのサーバ) に置き換える。
 // sitemap に書かれたページには basic.html を返し、それ以外は 404
@@ -49,7 +53,7 @@ export async function serve({ locOrigin } = {}) {
     if (SITEMAPS.includes(name)) {
       res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' });
       res.end(readFixture(name).replaceAll('{{origin}}', locOrigin ?? origin));
-    } else if (SITEMAP_PATHS.includes(pathname)) {
+    } else if (SITEMAP_PATHS.includes(pathname) || LANG_SITEMAP_PATHS.includes(pathname)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(readFixture('basic.html'));
     } else {
