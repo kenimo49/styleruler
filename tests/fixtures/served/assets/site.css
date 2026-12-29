@@ -1,0 +1,13 @@
+/* --serve で配る build の代わりのサイト。どのページも絶対パス (/assets/site.css) で読むので、file:// では効かない。
+   本文は 18px (ブラウザの既定の 16px にならないことで、CSS が効いたとわかる)。テーマには画面に出るサイズと色を置く */
+:root {
+  --text-sm: 14px; --text-lg: 18px; --text-3xl: 30px;
+  --color-ink: #1f2937; --color-link: #2563eb; --color-muted: #6b7280;
+}
+body { margin: 0; color: #1f2937; font-family: "Noto Sans JP", sans-serif; font-size: 18px; line-height: 1.75; }
+header, main { max-width: 576px; margin: 0 auto; padding: 0 16px; }
+a { color: #2563eb; }
+nav a { font-size: 14px; color: #6b7280; }
+h1 { font-size: 30px; }
+/* 目盛りに無いサイズ (about.html だけで使う) */
+.note { font-size: 15px; }

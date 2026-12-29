@@ -1,16 +1,18 @@
 #!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { analyze } from './analyze.js';
 import { compareBaseline, readBaseline } from './baseline.js';
 import { formatMarkdown, formatTable } from './report.js';
 import { measurePages } from './run.js';
+import { serveDir } from './serve.js';
 import { readSitemap, selectPages } from './sitemap.js';
 import { analyzeSource } from './source.js';
 import { formatSourceMarkdown, formatSourceTable } from './source-report.js';
 import { toPageUrl } from './url.js';
 
-const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>]'
-  + ' [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--json | --markdown]\n'
+const USAGE = 'usage: styleruler <url|file|/path>... [--serve <dir>] [--sitemap <url|/path>] [--widths 1366,390] [--max-pages 30]'
+  + ' [--group-depth <n>] [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--output <file>] [--json | --markdown]\n'
   + '       styleruler src <dir> [--min-token-ratio <0〜1>] [--json | --markdown]';
 
 class UsageError extends Error {}
@@ -43,6 +45,7 @@ function parse(argv) {
       args: argv,
       allowPositionals: true,
       options: {
+        serve: { type: 'string' },
         sitemap: { type: 'string' },
         widths: { type: 'string', default: '1366,390' },
         'max-pages': { type: 'string', default: '30' },
@@ -50,6 +53,7 @@ function parse(argv) {
         delay: { type: 'string', default: '3000' },
         scale: { type: 'string' },
         baseline: { type: 'string' },
+        output: { type: 'string' },
         json: { type: 'boolean', default: false },
         markdown: { type: 'boolean', default: false },
       },
@@ -63,6 +67,7 @@ function parse(argv) {
   if (values.json && values.markdown) throw new UsageError('--json と --markdown は同時に指定できません');
   return {
     inputs: positionals,
+    serve: values.serve,
     sitemap: values.sitemap,
     widths,
     maxPages: integer('max-pages', values['max-pages']),
@@ -71,6 +76,7 @@ function parse(argv) {
     // 指定が無ければ undefined (テーマの目盛りか Tailwind の段を analyze が選ぶ)
     scale: values.scale?.split(',').map((s) => positive('scale', s.trim())),
     baseline: values.baseline,
+    output: values.output,
     json: values.json,
     markdown: values.markdown,
   };
@@ -114,36 +120,43 @@ async function mainSource(argv) {
   return result.findings.length ? 2 : 0;
 }
 
-async function main(argv) {
-  if (argv[0] === 'src') return mainSource(argv.slice(1));
-  const opts = parse(argv);
-  // 基準は測る前に読む (読めなければ測らずに 1)
-  const base = opts.baseline === undefined ? null : readBaseline(opts.baseline);
+// --serve のときは / で始まる引数を配ったサーバの URL にする (// で始まっても別のホストにはしない)。
+// それ以外は今までどおり (/ で始まる位置引数はローカルのファイル)
+const servedUrl = (served, arg, otherwise) => (served && arg.startsWith('/') ? new URL(served.origin + arg).href : otherwise(arg));
+
+async function measureSite(opts, base, served) {
   const urls = [];
   const errors = [];
   for (const arg of opts.inputs) {
     try {
-      urls.push(toPageUrl(arg));
+      urls.push(servedUrl(served, arg, toPageUrl));
     } catch (e) {
       errors.push({ url: arg, width: null, message: e.message });
     }
   }
   if (opts.sitemap) {
-    const sm = await readSitemap(opts.sitemap);
+    const sitemap = servedUrl(served, opts.sitemap, (arg) => arg);
+    const sm = await readSitemap(sitemap);
     errors.push(...sm.errors);
     if (sm.replaced.length) {
-      const origin = new URL(opts.sitemap).origin;
+      const origin = new URL(sitemap).origin;
       console.error(`styleruler: sitemap の <loc> の ${sm.replaced.join(', ')} を ${origin} に置き換えて開きます`);
     }
     urls.push(...selectPages(sm.pages, opts.maxPages, { groupDepth: opts.groupDepth }));
   }
   const measured = await measurePages([...new Set(urls)], opts);
+  // --serve で配ったページが 404 なら、測れなかったページにする (CI でパスを打ち間違えたまま通らないように)
+  const missing = (p) => served && p.status === 404 && new URL(p.url).origin === served.origin;
   const result = {
     version: 1,
     generatedAt: new Date().toISOString(),
     widths: opts.widths,
-    pages: measured.pages,
-    errors: [...errors, ...measured.errors],
+    pages: measured.pages.filter((p) => !missing(p)),
+    errors: [
+      ...errors,
+      ...measured.errors,
+      ...measured.pages.filter(missing).map((p) => ({ url: p.url, width: p.width, message: `HTTP ${p.status}` })),
+    ],
   };
   Object.assign(result, analyze(result, { scale: opts.scale }));
   const compared = base && compareBaseline(base, result, { scale: opts.scale });
@@ -151,8 +164,17 @@ async function main(argv) {
     const { common, ...diff } = compared;
     result.baseline = { file: opts.baseline, ...diff };
   }
-  if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  const json = JSON.stringify(result, null, 2) + '\n';
+  if (opts.json) process.stdout.write(json);
   else process.stdout.write(opts.markdown ? formatMarkdown(result) : formatTable(result));
+  // --output: 標準出力は変えずに、--json と同じ JSON をファイルにも書く (次の --baseline に渡せる)
+  if (opts.output !== undefined) {
+    try {
+      writeFileSync(opts.output, json);
+    } catch (e) {
+      throw new Error(`結果のファイルを書けません (${opts.output}): ${e.message}`);
+    }
+  }
   if (compared && !compared.common) console.error('styleruler: 基準と同じページがありません (増えたページ・消えたページを出します)');
   // 1ページでも測れなければ 1、指摘があれば 2。
   // 基準と比べるときは、両方にあるページが無ければ 1、増えた値か新しい指摘があれば 2 (前からあるずれでは 2 にしない)
@@ -163,6 +185,20 @@ async function main(argv) {
     return newGroups.length || Object.values(added).some((vs) => vs.length) ? 2 : 0;
   }
   return result.findings.length ? 2 : 0;
+}
+
+async function main(argv) {
+  if (argv[0] === 'src') return mainSource(argv.slice(1));
+  const opts = parse(argv);
+  // 基準は測る前に読む (読めなければ測らずに 1)
+  const base = opts.baseline === undefined ? null : readBaseline(opts.baseline);
+  // --serve: フォルダを配って測り、測り終えたら (落ちたときも) 止める。フォルダが無ければ測らずに 1
+  const served = opts.serve === undefined ? null : await serveDir(opts.serve);
+  try {
+    return await measureSite(opts, base, served);
+  } finally {
+    await served?.close();
+  }
 }
 
 main(process.argv.slice(2)).then(
