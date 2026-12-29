@@ -12,6 +12,8 @@ const MAX_SIZES_PER_PAGE = 8; // F1
 export const NEAR_SIZE_PX = 0.5; // F2 (T5 も同じ)
 const MAX_FAMILIES = 3; // F4
 const SMALL_PX = 12; // F7
+// J1 の役割 (src/page/measure.js の roleLineHeight の "<役割> <サイズ>/<行間>") と、指摘での呼び名
+export const ROLES = { heading: '見出し', body: '本文' };
 const BODY_MIN_CHARS = 30; // 日本語の本文 (src/page/measure.js と同じ基準)
 const BODY_MIN_JA = 0.5;
 const BODY_LINE_HEIGHT = [1.5, 2.0]; // J2
@@ -298,20 +300,30 @@ export function analyze(result, { scale, only } = {}) {
     })));
   }
 
-  // J1: 同じサイズなのに行間が違う組 (行間の種類数は summary.lineHeights)
-  const lineHeightsBySize = new Map();
-  for (const key of Object.keys(siteOf('sizeLineHeight').all)) {
+  // J1: 同じ役割 (見出し・本文)・同じサイズなのに行間が違う組 (行間の種類数は summary.lineHeights)。
+  // 役割つきの組 (stats.roleLineHeight) の無いページがあれば (前の版の計測結果)、今までどおり役割を見ずにサイズごとに比べる
+  const roled = pages.every((p) => p.stats.roleLineHeight);
+  const lhProp = roled ? 'roleLineHeight' : 'sizeLineHeight';
+  const lineHeightsOf = new Map(); // "<役割> <サイズ>" (役割を見なければ "<サイズ>") → {head, role, size, lhs}
+  for (const key of Object.keys(siteOf(lhProp).all)) {
     const i = key.indexOf('/');
-    const size = key.slice(0, i);
-    if (!lineHeightsBySize.has(size)) lineHeightsBySize.set(size, []);
-    lineHeightsBySize.get(size).push(key.slice(i + 1));
+    const head = key.slice(0, i);
+    const [role, size] = roled ? head.split(' ') : [null, head];
+    if (!lineHeightsOf.has(head)) lineHeightsOf.set(head, { head, role, size, lhs: [] });
+    lineHeightsOf.get(head).lhs.push(key.slice(i + 1));
   }
-  for (const size of [...lineHeightsBySize.keys()].sort(byPx)) {
-    const lhs = lineHeightsBySize.get(size).sort((a, b) => (Number(a) || Infinity) - (Number(b) || Infinity));
+  // サイズの順、同じサイズは見出し → 本文
+  const roleOrder = Object.keys(ROLES);
+  const sameSize = [...lineHeightsOf.values()]
+    .sort((a, b) => byPx(a.size, b.size) || roleOrder.indexOf(a.role) - roleOrder.indexOf(b.role));
+  for (const { head, role, size, lhs } of sameSize) {
     if (lhs.length < 2) continue;
-    const visible = lhs.filter((lh) => !hiddenOnly('sizeLineHeight', `${size}/${lh}`));
-    findings.push(finding('J1', null, `${size}: ${lhs.join(' / ')}`, `同じ ${size} で行間が ${lhs.length} 種類`,
-      visible.length < 2, siteExamples(pages, 'sizeLineHeight', ...lhs.map((lh) => `${size}/${lh}`))));
+    lhs.sort((a, b) => (Number(a) || Infinity) - (Number(b) || Infinity));
+    const keys = lhs.map((lh) => `${head}/${lh}`);
+    const visible = keys.filter((k) => !hiddenOnly(lhProp, k));
+    const [label, where] = role ? [`${size} (${ROLES[role]})`, `${size} の${ROLES[role]}`] : [size, `${size} `];
+    findings.push(finding('J1', null, `${label}: ${lhs.join(' / ')}`, `同じ ${where}で行間が ${lhs.length} 種類`,
+      visible.length < 2, siteExamples(pages, lhProp, ...keys)));
   }
 
   // J2: 日本語の本文の行間が 1.5 未満か 2.0 超 (normal は指定が無いとして当てる)

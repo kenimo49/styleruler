@@ -93,9 +93,9 @@ test('kusamitori を再現したサイト: 表 (既定) と --markdown は group
   assert.ok(mdP1[0].endsWith('| 17px/400/Noto Sans JP (77 字); 34px/700/Noto Sans JP (10 字); 28px/700/Noto Sans JP (10 字); ほか 2 件 |'), mdP1[0]);
 });
 
-test('kusamitori を再現したサイト: 行間がサイト全体で 12 種類、14px の行間が 3 種類 (J1)', () => {
+test('kusamitori を再現したサイト: 行間がサイト全体で 12 種類、14px の本文の行間が 3 種類 (J1)', () => {
   assert.equal(kusamitori.json.summary.lineHeights, 12);
-  assert.deepEqual(of(kusamitori, 'J1').map((f) => f.value), ['14px: 1.43 / 1.50 / 1.70']);
+  assert.deepEqual(of(kusamitori, 'J1').map((f) => f.value), ['14px (本文): 1.43 / 1.50 / 1.70']);
 });
 
 test('kusamitori を再現したサイト: テーマ (CSS 変数) が無いので T2 が色・文字サイズで1件ずつ出て、F3 (Tailwind の段) は今までどおり', () => {

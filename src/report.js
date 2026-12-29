@@ -2,6 +2,7 @@
 // 指摘は groups (同じ原因の指摘をまとめたもの) を1行ずつ出す。
 // 並びは サイト全体の数字 → 指摘を ID ごと → 見えない文字だけの指摘 (→ 測れなかったページ → 基準との比較)。
 import { partsOf } from './analyze.js';
+import { ROLE_CHECKS, THEME_CHECKS } from './baseline.js';
 
 const TITLES = {
   T2: 'テーマに無い性質', T3: 'テーマ外のサイズ',
@@ -12,6 +13,8 @@ const TITLES = {
 const SUMMARY_ROWS = [['F1', 'fontSizes'], ['F4', 'fontFamilies'], ['F6', 'combos'], ['J1', 'lineHeights'], ['C1', 'colors']];
 // 基準と比べる値 (baseline.js の VALUE_PROPS)
 const VALUE_TITLES = { fontSize: '文字サイズ', lineHeight: '行間', color: '文字色', combo: '組み合わせ', sizeLineHeight: 'サイズ/行間' };
+// 基準と比べなかった観点 (baseline.js の skippedChecks) の理由。理由ごとに1行で知らせる
+const SKIP_REASONS = [[THEME_CHECKS, 'テーマの情報'], [ROLE_CHECKS, '役割 (見出し・本文) ごとの行間の情報']];
 const MAX_EXAMPLES = 3;
 const MAX_PAGES = 5;
 
@@ -72,8 +75,9 @@ function baselineBlocks({ file, added, removed, newGroups, skippedChecks, pagesA
   const [addedRows, removedRows] = [valueRows(added), valueRows(removed)];
   const pageTable = (list) => ({ header: ['URL', '幅'], rows: list.map((p) => [p.url, p.width]) });
   const out = [{ heading: `基準との比較 (${file})`, level: 1 }];
-  if (skippedChecks) {
-    out.push({ text: `基準にテーマの情報が無いので、${skippedChecks.join('・')} は比べていません。基準を今の版で取り直してください` });
+  for (const [checks, what] of SKIP_REASONS) {
+    const ids = (skippedChecks ?? []).filter((id) => checks.includes(id));
+    if (ids.length) out.push({ text: `基準に${what}が無いので、${ids.join('・')} は比べていません。基準を今の版で取り直してください` });
   }
   if (!addedRows.length && !newGroups.length) out.push({ text: '基準に無かった値・指摘はありません' });
   if (addedRows.length) out.push({ heading: `増えた値 (${addedRows.length} 件)`, level: 2 }, { header: ['観点', '値'], rows: addedRows });

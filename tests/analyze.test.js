@@ -7,13 +7,15 @@ import { formatMarkdown, formatTable } from '../src/report.js';
 const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight'];
 const TEXT = {
   fontSize: '16px', fontFamily: 'Noto Sans JP', fontWeight: '400', lineHeight: '1.75', letterSpacing: 'normal',
-  color: 'rgb(51, 51, 51)', chars: 10, hidden: false, selector: 'p',
+  color: 'rgb(51, 51, 51)', chars: 10, hidden: false, selector: 'p', role: 'body',
 };
 const BODY = { selector: 'p', fontSize: '16px', lineHeight: '1.75', contentWidth: 576, chars: 120, jaRatio: 0.9, hidden: false };
 
-// 文字の並びから、src/page/measure.js と同じ形のページを作る
-function page({ url = 'http://127.0.0.1/', width = 1366, status = 200, texts = [{}], bodyTexts = [] } = {}) {
-  const byProp = () => Object.fromEntries(PROPS.map((p) => [p, {}]));
+// 文字の並びから、src/page/measure.js と同じ形のページを作る。
+// roles が無ければ、役割つきの行間の組 (stats.roleLineHeight) を測る前の版の形
+function page({ url = 'http://127.0.0.1/', width = 1366, status = 200, texts = [{}], bodyTexts = [], roles = false } = {}) {
+  const props = roles ? [...PROPS, 'roleLineHeight'] : PROPS;
+  const byProp = () => Object.fromEntries(props.map((p) => [p, {}]));
   const stats = byProp(), hiddenStats = byProp(), examples = byProp();
   let totalChars = 0, hiddenChars = 0;
   for (const t of texts) {
@@ -22,10 +24,11 @@ function page({ url = 'http://127.0.0.1/', width = 1366, status = 200, texts = [
       ...Object.fromEntries(PROPS.map((p) => [p, x[p]])),
       combo: `${x.fontSize}/${x.fontWeight}/${x.fontFamily}`,
       sizeLineHeight: `${x.fontSize}/${x.lineHeight}`,
+      roleLineHeight: `${x.role} ${x.fontSize}/${x.lineHeight}`,
     };
     totalChars += x.chars;
     if (x.hidden) hiddenChars += x.chars;
-    for (const p of PROPS) {
+    for (const p of props) {
       const v = values[p];
       stats[p][v] = (stats[p][v] || 0) + x.chars;
       if (x.hidden) hiddenStats[p][v] = (hiddenStats[p][v] || 0) + x.chars;
@@ -140,6 +143,45 @@ test('J1: 行間の種類数を summary に出し、同じサイズなのに行�
   const miss = run([page({ texts: [{ lineHeight: '1.50' }, { fontSize: '14px', lineHeight: '1.75' }] })]);
   assert.deepEqual(of(miss, 'J1'), []);
   assert.equal(miss.summary.lineHeights, 2);
+});
+
+test('J1: stats.roleLineHeight があれば、同じ役割 (見出し・本文)・同じサイズの中で行間が2種類以上のときだけ指摘する', () => {
+  const heading = { role: 'heading', lineHeight: '1.38', selector: 'h2' };
+  // 同じ 16px でも、見出し 1.38・本文 1.63 は役割が違うので出さない
+  const split = run([page({ roles: true, texts: [heading, { lineHeight: '1.63' }] })]);
+  assert.deepEqual(of(split, 'J1'), []);
+  assert.equal(split.summary.lineHeights, 2);
+
+  const r = run([
+    page({ roles: true, texts: [{ lineHeight: '1.63' }, heading, { ...heading, lineHeight: '1.20', selector: 'h3' }] }),
+    page({ roles: true, url: 'http://127.0.0.1/a/', texts: [{ lineHeight: '2.00' }, { lineHeight: '1.63', fontSize: '14px' }] }),
+  ]);
+  // サイズの順、同じサイズは見出し → 本文
+  assert.deepEqual(of(r, 'J1').map((f) => [f.page, f.value, f.message, f.hiddenOnly]), [
+    [null, '16px (見出し): 1.20 / 1.38', '同じ 16px の見出しで行間が 2 種類', false],
+    [null, '16px (本文): 1.63 / 2.00', '同じ 16px の本文で行間が 2 種類', false],
+  ]);
+  assert.deepEqual(of(r, 'J1')[1].examples.map((x) => [x.page, x.value]), [
+    ['http://127.0.0.1/', 'body 16px/1.63'], ['http://127.0.0.1/a/', 'body 16px/2.00'],
+  ]);
+  // 3種類なら「3 種類」。見えない文字の行間を除くと2種類にならなければ hiddenOnly
+  const three = run([page({ roles: true, texts: [{ lineHeight: '1.50' }, { lineHeight: '1.63' }, { lineHeight: '2.00', hidden: true }] })]);
+  assert.deepEqual(of(three, 'J1').map((f) => [f.value, f.message, f.hiddenOnly]), [
+    ['16px (本文): 1.50 / 1.63 / 2.00', '同じ 16px の本文で行間が 3 種類', false],
+  ]);
+  const hidden = run([page({ roles: true, texts: [{ lineHeight: '1.50' }, { lineHeight: '2.00', hidden: true }] })]);
+  assert.deepEqual(of(hidden, 'J1').map((f) => f.hiddenOnly), [true]);
+});
+
+test('J1: stats.roleLineHeight の無い計測結果 (前の版の --json) では、今までどおり役割を見ずにサイズごとに数える', () => {
+  const texts = [{ role: 'heading', lineHeight: '1.38', selector: 'h2' }, { lineHeight: '1.63' }];
+  assert.deepEqual(of(run([page({ roles: true, texts })]), 'J1'), []);
+  const old = run([page({ texts })]);
+  assert.deepEqual(of(old, 'J1').map((f) => [f.value, f.message]), [['16px: 1.38 / 1.63', '同じ 16px で行間が 2 種類']]);
+  assert.deepEqual(of(old, 'J1')[0].examples.map((x) => [x.value, x.selector]), [['16px/1.38', 'h2'], ['16px/1.63', 'p']]);
+  // 1ページでも roleLineHeight が無ければ、役割を見ない
+  const mixed = run([page({ roles: true, texts: texts.slice(0, 1) }), page({ url: 'http://127.0.0.1/a/', texts: texts.slice(1) })]);
+  assert.deepEqual(of(mixed, 'J1').map((f) => f.value), ['16px: 1.38 / 1.63']);
 });
 
 test('J2: 日本語の本文の行間が 1.5 未満・2.0 超・normal なら指摘する', () => {

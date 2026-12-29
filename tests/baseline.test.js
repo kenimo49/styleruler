@@ -15,6 +15,7 @@ const NOTHING = { fontSize: [], lineHeight: [], color: [], combo: [], sizeLineHe
 const NOTE_15PX = (html) => html.replace('</main>', '<p style="font-size: 15px">十五ピクセルの注記です。</p></main>');
 const SKIPPED = ['T2', 'T3', 'C3', 'C4'];
 const SKIPPED_LINE = '基準にテーマの情報が無いので、T2・T3・C3・C4 は比べていません。基準を今の版で取り直してください';
+const ROLE_SKIPPED_LINE = '基準に役割 (見出し・本文) ごとの行間の情報が無いので、J1 は比べていません。基準を今の版で取り直してください';
 
 let dir, baseFile, legacyFile;
 const site = (name, files = PAGES) => files.map((f) => join(dir, name, f));
@@ -28,6 +29,18 @@ function writeLegacy(name, json) {
     const q = structuredClone(p);
     delete q.theme;
     for (const key of ['stats', 'hiddenStats', 'examples']) delete q[key].colorPair;
+    return q;
+  });
+  const file = join(dir, name);
+  writeFileSync(file, JSON.stringify({ ...json, pages }));
+  return file;
+}
+
+// 役割を見る前の版 (#19 より前) の --json の形にして dir/name に書く。stats・hiddenStats・examples の roleLineHeight を消す
+function writeNoRoles(name, json) {
+  const pages = json.pages.map((p) => {
+    const q = structuredClone(p);
+    for (const key of ['stats', 'hiddenStats', 'examples']) delete q[key].roleLineHeight;
     return q;
   });
   const file = join(dir, name);
@@ -213,6 +226,18 @@ test('基準のページに theme・colorPair が無い (テーマを読む前�
   }
 });
 
+test('基準のページに roleLineHeight が無い (役割を見る前の版) と、J1 は比べずに skippedChecks に J1 を出し、終了コードは 0', async () => {
+  const file = writeNoRoles('no-roles.json', JSON.parse(readFileSync(baseFile, 'utf8')));
+  const r = await runCli([...site('same'), '--baseline', file, '--json']);
+  assert.equal(r.code, 0, r.stderr);
+  // 今回の J1 は役割つきの組で数えるので、基準の役割の無い組とは比べない
+  assert.deepEqual(r.json.groups.filter((g) => g.id === 'J1').map((g) => g.value), ['14px (本文): 1.43 / 1.50 / 1.70']);
+  const { baseline } = r.json;
+  assert.deepEqual(baseline.skippedChecks, ['J1']);
+  assert.deepEqual(baseline.newGroups, []);
+  assert.deepEqual([baseline.added, baseline.removed, baseline.pagesAdded, baseline.pagesRemoved], [NOTHING, NOTHING, [], []]);
+});
+
 test('表と --markdown は、比べなかった観点を「基準との比較」の節の1行で知らせる', async () => {
   const [md, table] = await Promise.all([
     runCli([...site('same'), '--baseline', legacyFile, '--markdown'], { json: false }),
@@ -230,8 +255,29 @@ test('表と --markdown は、比べなかった観点を「基準との比較�
   assert.ok(lines.includes('-- 新しい指摘 (1 件) --'), table.stdout);
 });
 
+test('表と --markdown は、J1 だけを比べなかったときはテーマの理由を出さず、役割の理由の1行だけを出す', async () => {
+  const base = JSON.parse(readFileSync(baseFile, 'utf8'));
+  // テーマ・色の組はあり、roleLineHeight だけが無い基準と、どちらも無い基準
+  const noRoles = writeNoRoles('no-roles-shown.json', base);
+  const neither = writeLegacy('legacy-no-roles.json', JSON.parse(readFileSync(noRoles, 'utf8')));
+  const [md, table, both] = await Promise.all([
+    runCli([...site('same'), '--baseline', noRoles, '--markdown'], { json: false }),
+    runCli([...site('same'), '--baseline', noRoles], { json: false }),
+    runCli([...site('same'), '--baseline', neither], { json: false }),
+  ]);
+  for (const r of [md, table, both]) {
+    assert.equal(r.code, 0, r.stderr);
+  }
+  assert.ok(md.stdout.endsWith(`## 基準との比較 (${noRoles})\n\n${ROLE_SKIPPED_LINE}\n\n基準に無かった値・指摘はありません\n`), md.stdout);
+  assert.ok(table.stdout.endsWith(`== 基準との比較 (${noRoles}) ==\n${ROLE_SKIPPED_LINE}\n基準に無かった値・指摘はありません\n`), table.stdout);
+  for (const r of [md, table]) assert.ok(!r.stdout.includes('テーマの情報'), r.stdout);
+
+  // どちらも無いときは、理由ごとに1行ずつ
+  assert.ok(both.stdout.endsWith(`== 基準との比較 (${neither}) ==\n${SKIPPED_LINE}\n${ROLE_SKIPPED_LINE}\n基準に無かった値・指摘はありません\n`), both.stdout);
+});
+
 // ここから下は compareBaseline に計測結果を直接渡す (ブラウザを使わない)
-const TEXT = { fontSize: '16px', fontFamily: 'Noto Sans JP', fontWeight: '400', lineHeight: '1.75', color: 'rgb(51, 51, 51)', chars: 10 };
+const TEXT = { fontSize: '16px', fontFamily: 'Noto Sans JP', fontWeight: '400', lineHeight: '1.75', color: 'rgb(51, 51, 51)', chars: 10, role: 'body' };
 
 // 文字の並びから、src/page/measure.js と同じ形のページを作る
 function page(url, texts = [{}], width = 1366) {
@@ -242,6 +288,7 @@ function page(url, texts = [{}], width = 1366) {
     const values = {
       fontSize: x.fontSize, fontFamily: x.fontFamily, lineHeight: x.lineHeight, color: x.color,
       combo: `${x.fontSize}/${x.fontWeight}/${x.fontFamily}`, sizeLineHeight: `${x.fontSize}/${x.lineHeight}`,
+      roleLineHeight: `${x.role} ${x.fontSize}/${x.lineHeight}`,
     };
     totalChars += x.chars;
     for (const [prop, v] of Object.entries(values)) {
@@ -279,7 +326,7 @@ test('P1・F1 は、同じページ・幅の数が基準より増えたときだ
   assert.deepEqual(newOf(diff([page(`${BEFORE}/`, ten.slice(0, 9))], [page(`${AFTER}/`, ten)])), [['F1', 10]]);
 });
 
-test('F4 は書体の数が増えたときだけ、J1 は同じサイズに基準に無かった行間が出たときだけ新しい指摘にする', () => {
+test('F4 は書体の数が増えたときだけ、J1 は同じ役割・同じサイズに基準に無かった行間が出たときだけ新しい指摘にする', () => {
   const families = (...names) => names.map((fontFamily) => ({ fontFamily }));
   const one = (origin, texts) => [page(`${origin}/`, texts)];
   assert.deepEqual(groupsOf(one(AFTER, families('A', 'B', 'C', 'D'))), [['F4', 4]]);
@@ -288,10 +335,14 @@ test('F4 は書体の数が増えたときだけ、J1 は同じサイズに基�
 
   const lineHeights = (...lhs) => lhs.map((lineHeight) => ({ lineHeight }));
   const before = one(BEFORE, lineHeights('1.50', '1.60', '1.75'));
-  assert.deepEqual(groupsOf(one(AFTER, lineHeights('1.50', '1.60'))), [['J1', '16px: 1.50 / 1.60']]);
+  assert.deepEqual(groupsOf(one(AFTER, lineHeights('1.50', '1.60'))), [['J1', '16px (本文): 1.50 / 1.60']]);
   assert.deepEqual(newOf(diff(before, one(AFTER, lineHeights('1.50', '1.60')))), []);
   assert.deepEqual(newOf(diff(before, one(AFTER, lineHeights('1.50', '1.60', '1.75')))), []);
-  assert.deepEqual(newOf(diff(before, one(AFTER, lineHeights('1.50', '1.80')))), [['J1', '16px: 1.50 / 1.80']]);
+  assert.deepEqual(newOf(diff(before, one(AFTER, lineHeights('1.50', '1.80')))), [['J1', '16px (本文): 1.50 / 1.80']]);
+  // 基準で見出しにあった行間でも、本文に出たら新しい
+  const heading = (lineHeight) => ({ role: 'heading', lineHeight });
+  assert.deepEqual(newOf(diff(one(BEFORE, [{ lineHeight: '1.50' }, heading('1.80')]), one(AFTER, [...lineHeights('1.50', '1.80'), heading('1.80')]))),
+    [['J1', '16px (本文): 1.50 / 1.80']]);
 });
 
 test('ページは (URL, 幅) の組で突き合わせ、file:// はパスの違いを先頭の1か所の置き換えとみなす', () => {
@@ -314,9 +365,11 @@ test('ページは (URL, 幅) の組で突き合わせ、file:// はパスの違
   assert.deepEqual(widths.pagesAdded, [{ url: `${AFTER}/learn/?p=2`, width: 390 }, { url: `${AFTER}/learn/`, width: 1366 }]);
 });
 
+// テーマを読んだ版のページ (テーマの色・文字サイズは TEXT の色と 16px)
+const THEME = { colors: { '--color-ink': 'rgb(51, 51, 51)' }, sizes: { '--text-base': '16px' }, lengths: {}, rootFontSize: 16, skipped: [] };
+const themed = (p) => ({ ...p, theme: THEME, stats: { ...p.stats, colorPair: {} } });
+
 test('両方にある基準のページに1つでも theme か colorPair が無ければ T2・T3・C3・C4 を比べず、どちらもあれば比べる', () => {
-  const THEME = { colors: { '--color-ink': 'rgb(51, 51, 51)' }, sizes: { '--text-base': '16px' }, lengths: {}, rootFontSize: 16, skipped: [] };
-  const themed = (p) => ({ ...p, theme: THEME, stats: { ...p.stats, colorPair: {} } });
   const two = (origin, texts) => [themed(page(`${origin}/`, texts)), themed(page(`${origin}/learn/`))];
   // 今回はトップにテーマに無い 13px・青の字が出る
   const now = two(AFTER, [{}, { fontSize: '13px', color: 'rgb(0, 0, 255)' }]);
@@ -335,4 +388,28 @@ test('両方にある基準のページに1つでも theme か colorPair が無�
   }
   // 両方に無いページ (消えたページ) の theme は見ない
   assert.equal('skippedChecks' in diff([...two(BEFORE), page(`${BEFORE}/gone/`)], now), false);
+});
+
+test('両方にある基準のページに1つでも roleLineHeight が無ければ J1 を比べずに skippedChecks に J1 を足し、あれば比べる', () => {
+  const lineHeights = (...lhs) => lhs.map((lineHeight) => ({ lineHeight }));
+  const two = (origin, texts) => [themed(page(`${origin}/`, texts)), themed(page(`${origin}/learn/`))];
+  const noRoles = (p) => ({ ...p, stats: { ...p.stats, roleLineHeight: undefined } });
+  // 今回は本文の 16px に基準に無い 1.80 が出る
+  const now = two(AFTER, lineHeights('1.75', '1.80'));
+  const compared = diff(two(BEFORE, lineHeights('1.75', '1.50')), now);
+  assert.deepEqual(newOf(compared), [['J1', '16px (本文): 1.75 / 1.80']]);
+  assert.equal('skippedChecks' in compared, false);
+
+  const [top, learn] = two(BEFORE, lineHeights('1.75', '1.50'));
+  const skipped = diff([top, noRoles(learn)], now);
+  assert.deepEqual(skipped.skippedChecks, ['J1']);
+  assert.deepEqual(newOf(skipped), []);
+  // 今回の指摘には出ていて、値の比較は変えない
+  assert.deepEqual(groupsOf(now), [['J1', '16px (本文): 1.75 / 1.80']]);
+  assert.deepEqual([skipped.added, skipped.removed], [compared.added, compared.removed]);
+  assert.deepEqual(skipped.added.sizeLineHeight, ['16px/1.80']);
+  // テーマも無ければ、テーマの観点の後ろに J1
+  assert.deepEqual(diff([top, noRoles(learn)].map((p) => ({ ...p, theme: undefined })), now).skippedChecks, [...SKIPPED, 'J1']);
+  // 両方に無いページ (消えたページ) は見ない
+  assert.equal('skippedChecks' in diff([top, learn, noRoles(themed(page(`${BEFORE}/gone/`)))], now), false);
 });
