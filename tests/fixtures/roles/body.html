@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>本文の行間が2つあるページ</title>
+<style>
+  /* 同じ 16px の本文で、行間が 1.625 と 2.0 (J1)。太字 (700) の札は見出しに数える */
+  body { margin: 0; font-family: "Noto Sans JP", sans-serif; font-size: 16px; }
+  p { line-height: 1.625; }
+  .loose { line-height: 2; }
+  .strong { font-weight: 700; }
+</style>
+</head>
+<body>
+  <p>本文の行間は 1.625 です。<span class="strong">太字の札</span></p>
+  <p class="loose">この段落だけ行間が 2 です。</p>
+</body>
+</html>

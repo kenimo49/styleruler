@@ -3,8 +3,9 @@
 // 置き換えとみなす。status 400 以上のページは無いページとして扱う。
 // 値 (サイト全体の集合) と指摘のグループは、両方にあるページだけで作り直して比べる。
 // テーマを読む前の版の基準 (theme・stats.colorPair が無いページがある) とは、テーマ・色の組を使う観点を比べない。
+// 役割つきの行間の組を測る前の版の基準 (stats.roleLineHeight が無いページがある) とは、J1 を比べない。
 import { readFileSync } from 'node:fs';
-import { analyze, pageCount } from './analyze.js';
+import { analyze, pageCount, ROLES } from './analyze.js';
 
 const ERROR_STATUS = 400; // 無いページとして扱う
 
@@ -13,6 +14,9 @@ export const VALUE_PROPS = ['fontSize', 'lineHeight', 'color', 'combo', 'sizeLin
 
 // テーマ (theme) か色の組 (stats.colorPair) を使う観点
 export const THEME_CHECKS = ['T2', 'T3', 'C3', 'C4'];
+
+// 役割つきの行間の組 (stats.roleLineHeight) を使う観点
+export const ROLE_CHECKS = ['J1'];
 
 const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 
@@ -89,10 +93,15 @@ const byValue = (a, b) => parseFloat(a) - parseFloat(b) || (a < b ? -1 : a > b ?
 const minus = (a, b) => [...a].filter((v) => !b.has(v)).sort(byValue);
 
 const hasTheme = (p) => isObject(p.theme) && isObject(p.stats.colorPair);
+const hasRoles = (p) => isObject(p.stats.roleLineHeight);
+
+// J1 の値 ("16px (本文): 1.50 / 1.75"、役割を見ないときは "16px: 1.50 / 1.75")
+const J1_VALUE = /^(\S+)(?: \((\S+)\))?: (.+)$/;
 
 // 基準 (読んだ --json) と今回の計測結果を比べる。
 // {added, removed, newGroups, skippedChecks, pagesAdded, pagesRemoved, common} (common は両方にあるページ・幅の数)。
-// skippedChecks は、両方にある基準のページに theme・colorPair が無いページがあるときだけ (THEME_CHECKS を比べない)
+// skippedChecks は、両方にある基準のページに theme・colorPair が無いページがあるとき (THEME_CHECKS を比べない) と、
+// roleLineHeight が無いページがあるとき (ROLE_CHECKS を比べない) だけ
 export function compareBaseline(base, result, { scale } = {}) {
   const basePages = base.pages.filter(comparable);
   const curPages = result.pages.filter(comparable);
@@ -111,24 +120,28 @@ export function compareBaseline(base, result, { scale } = {}) {
     added[prop] = minus(now, was[prop]);
     removed[prop] = minus(was[prop], now);
   }
+  was.roleLineHeight = valuesOf(before, 'roleLineHeight');
 
   // F1・J3・P1 は、同じページ・幅の数が基準より増えた指摘だけ残す
   const counted = (id) => Object.hasOwn(pageCount, id);
   const grew = (f) => !counted(f.id) || f.value > pageCount[f.id](baseByKey.get(keyOf(f.page, f.width)));
   const old = analyze({ pages: before }, { scale });
   const oldKeys = new Set(old.groups.map((g) => `${g.id} ${g.value}`));
-  // F4 は書体の数が増えたとき、J1 は同じサイズに基準に無かった行間が出たとき、ほかは id・value が基準に無いとき
+  // F4 は書体の数が増えたとき、J1 は同じ役割・同じサイズに基準に無かった行間が出たとき、ほかは id・value が基準に無いとき
   const isNew = (g) => {
     if (counted(g.id)) return true;
     if (g.id === 'F4') return g.value > old.summary.fontFamilies;
     if (g.id === 'J1') {
-      const [size, lhs] = g.value.split(': ');
-      return lhs.split(' / ').some((lh) => !was.sizeLineHeight.has(`${size}/${lh}`));
+      const [, size, label, lhs] = g.value.match(J1_VALUE);
+      const role = Object.keys(ROLES).find((r) => ROLES[r] === label);
+      const [prop, head] = role ? ['roleLineHeight', `${role} ${size}`] : ['sizeLineHeight', size];
+      return lhs.split(' / ').some((lh) => !was[prop].has(`${head}/${lh}`));
     }
     return !oldKeys.has(`${g.id} ${g.value}`);
   };
-  // 基準にテーマ・色の組の無いページがあれば、それを使う観点は比べない (前からあるずれが全部新しく見えるので)
-  const skipped = before.every(hasTheme) ? [] : THEME_CHECKS;
+  // 基準にテーマ・色の組の無いページがあれば、それを使う観点は比べない (前からあるずれが全部新しく見えるので)。
+  // 役割つきの行間の組の無いページがあれば、J1 も比べない
+  const skipped = [...(before.every(hasTheme) ? [] : THEME_CHECKS), ...(before.every(hasRoles) ? [] : ROLE_CHECKS)];
   const newGroups = analyze({ pages: after }, { scale, only: grew }).groups.filter((g) => !skipped.includes(g.id) && isNew(g));
 
   const page = (p) => ({ url: p.url, width: p.width });

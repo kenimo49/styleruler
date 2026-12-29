@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { fixture, runCli } from './helpers.js';
 
-const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight', 'colorPair'];
+const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight', 'roleLineHeight', 'colorPair'];
 const FILES = ['basic.html', 'hidden.html', 'colors.html', 'lazy.html'];
 
 let run;
@@ -125,6 +125,30 @@ test('色は 8bit の rgb()/rgba() にそろえる (oklch・oklab・display-p3)'
 
 test('最下部までスクロールしてから測るので、遅延描画の文字も数える', () => {
   assert.equal(pageOf('lazy.html').stats.fontSize['15px'], 7);
+});
+
+test('文字ごとに役割 (見出し・本文) を決め、"<役割> <サイズ>/<行間>" の組を roleLineHeight に数える。J1 は同じ役割の中で比べる', async () => {
+  const [heading, body] = await Promise.all(['heading.html', 'body.html']
+    .map((name) => runCli([fixture(`roles/${name}`), '--widths', '1366', '--json'])));
+  const J1 = (r) => r.json.findings.filter((f) => f.id === 'J1');
+
+  // 同じ 16px の h2 (1.375) と p (1.625) だけのページ: 役割で分けているので J1 は出ない
+  const [h] = heading.json.pages;
+  assert.deepEqual(Object.keys(h.stats.sizeLineHeight), ['16px/1.38', '16px/1.63']);
+  assert.deepEqual(Object.keys(h.stats.roleLineHeight), ['heading 16px/1.38', 'body 16px/1.63']);
+  assert.deepEqual(h.examples.roleLineHeight['heading 16px/1.38'].map((x) => x.selector), ['h2', 'h2']);
+  assert.deepEqual(J1(heading), []);
+
+  // 同じ 16px の p が 1.625 と 2.0: 本文の J1 が1件
+  assert.deepEqual(J1(body).map((f) => [f.value, f.message]), [['16px (本文): 1.63 / 2.00', '同じ 16px の本文で行間が 2 種類']]);
+  assert.deepEqual(J1(body)[0].examples.map((x) => [x.value, x.selector]), [['body 16px/1.63', 'p'], ['body 16px/2.00', 'p.loose']]);
+  // p の中の font-weight: 700 の span は見出しに数える
+  const [b] = body.json.pages;
+  assert.equal(b.stats.roleLineHeight['heading 16px/1.63'], 4);
+  assert.deepEqual(b.examples.roleLineHeight['heading 16px/1.63'], [
+    { selector: 'span.strong', text: '太字の札', hidden: false, placeholder: false },
+  ]);
+  assert.ok(!b.examples.roleLineHeight['body 16px/1.63'].some((x) => x.selector === 'span.strong'));
 });
 
 test('読み込めない URL は errors に入り、他のページの結果は出て、終了コードは 1', async () => {

@@ -1,7 +1,7 @@
 // ページの中で動く関数。page.evaluate(measure) で渡すので、外の変数を使わないこと。
 // <body> の中の文字を全部 (見えない文字・placeholder も) 文字数で重みづけして数える。
 export function measure() {
-  const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight', 'colorPair'];
+  const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight', 'roleLineHeight', 'colorPair'];
   const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg']);
   const MAX_EXAMPLES = 5;
   // 日本語の本文 (J2・J3): かな・漢字が文字の半分以上で、30 字以上ある箱。analyze.js と同じ基準
@@ -11,6 +11,9 @@ export function measure() {
   const LARGE_PX = 24;
   const LARGE_BOLD_PX = 18.66;
   const BOLD = 700;
+  // J1 の見出しの太さ (これ以上の字は、見出しの中でなくても見出しに数える)
+  const HEADING_WEIGHT = 600;
+  const HEADING = /^h[1-6]$/;
   // C4 で、背景色・背景画像のほかに、文字の後ろに敷かれているかもしれない要素
   const MEDIA = new Set(['img', 'video', 'canvas', 'svg']);
   const OVERLAP_PX = 1; // これ以下の重なり (隣り合う箱の端) は重なりとみなさない
@@ -185,6 +188,12 @@ export function measure() {
     blockCache.set(el, v);
     return v;
   };
+  // J1 の役割: いちばん近いブロックの祖先 (自分を含む) が h1〜h6 か [role=heading]、または太さ 600 以上なら見出し、ほかは本文
+  const roleOf = (el, cs) => {
+    const block = blockOf(el);
+    return HEADING.test(block.localName) || block.getAttribute('role') === 'heading'
+      || Number(cs.fontWeight) >= HEADING_WEIGHT ? 'heading' : 'body';
+  };
   const blocks = new Map();
   const addToBlock = (el, text, hidden) => {
     const block = blockOf(el);
@@ -211,6 +220,7 @@ export function measure() {
       color: toRgb(cs.color),
       combo: `${fs}/${cs.fontWeight}/${family}`,
       sizeLineHeight: `${fs}/${lh}`,
+      roleLineHeight: `${roleOf(el, cs)} ${fs}/${lh}`,
       colorPair: pairOf(el, cs, node),
     };
     totalChars += n;
