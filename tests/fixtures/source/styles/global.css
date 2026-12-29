@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* テーマの定義は数えない */
+@theme {
+  --color-paper: #F2F1EA;
+  --color-acc: #2F6B55;
+  --text-lead: 1.0625rem;
+}
+
+body {
+  color: var(--color-ink);
+  background-color: var(--color-paper);
+  font-size: 1rem;
+  line-height: 1.7;
+  margin: 0;
+}
+
+.note {
+  color: #9AA19B;
+  border: 1px solid var(--color-line);
+  font: 600 .85rem/1.6 sans-serif;
+  padding: .74rem 1rem;
+  border-radius: 4px;
+}
+
+.quiet {
+  color: inherit;
+  background: transparent;
+  gap: 0;
+}
