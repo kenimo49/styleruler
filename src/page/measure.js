@@ -1,9 +1,13 @@
 // ページの中で動く関数。page.evaluate(measure) で渡すので、外の変数を使わないこと。
 // <body> の中の文字を全部 (見えない文字・placeholder も) 文字数で重みづけして数える。
 export function measure() {
-  const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo'];
+  const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo', 'sizeLineHeight'];
   const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg']);
   const MAX_EXAMPLES = 5;
+  // 日本語の本文 (J2・J3): かな・漢字が文字の半分以上で、30 字以上ある箱。analyze.js と同じ基準
+  const BODY_MIN_CHARS = 30;
+  const BODY_MIN_JA = 0.5;
+  const JA = /[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Han}ー]/gu;
   const byProp = () => Object.fromEntries(PROPS.map((p) => [p, {}]));
   const stats = byProp(), hiddenStats = byProp(), examples = byProp();
   let totalChars = 0, hiddenChars = 0;
@@ -60,13 +64,37 @@ export function measure() {
     return el.localName + [...el.classList].slice(0, 3).map((c) => '.' + CSS.escape(c)).join('');
   };
 
+  // 行間は line-height ÷ font-size。指定が無ければ normal のまま
+  const lineHeightOf = (cs) => {
+    const px = parseFloat(cs.fontSize);
+    return cs.lineHeight === 'normal' || !px ? cs.lineHeight : (parseFloat(cs.lineHeight) / px).toFixed(2);
+  };
+
+  // 文字を行に並べる箱 (いちばん近い、inline でない祖先か自分)。日本語の本文はこの単位で数える
+  const INLINE = new Set(['inline', 'contents']);
+  const blockCache = new Map();
+  const blockOf = (el) => {
+    if (blockCache.has(el)) return blockCache.get(el);
+    const v = INLINE.has(getComputedStyle(el).display) && el.parentElement ? blockOf(el.parentElement) : el;
+    blockCache.set(el, v);
+    return v;
+  };
+  const blocks = new Map();
+  const addToBlock = (el, text, hidden) => {
+    const block = blockOf(el);
+    const b = blocks.get(block) || { chars: 0, ja: 0, hidden: true };
+    b.chars += [...text].length;
+    b.ja += (text.match(JA) || []).length;
+    b.hidden = b.hidden && hidden;
+    blocks.set(block, b);
+  };
+
   const record = (el, cs, text, hidden, placeholder) => {
     const chars = [...text];
     const n = chars.length;
     const fs = cs.fontSize;
-    const px = parseFloat(fs);
     const family = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim();
-    const lh = cs.lineHeight === 'normal' || !px ? cs.lineHeight : (parseFloat(cs.lineHeight) / px).toFixed(2);
+    const lh = lineHeightOf(cs);
     const values = {
       fontSize: fs,
       fontFamily: family,
@@ -75,6 +103,7 @@ export function measure() {
       letterSpacing: cs.letterSpacing,
       color: toRgb(cs.color),
       combo: `${fs}/${cs.fontWeight}/${family}`,
+      sizeLineHeight: `${fs}/${lh}`,
     };
     totalChars += n;
     if (hidden) hiddenChars += n;
@@ -105,11 +134,28 @@ export function measure() {
     const text = n.data.replace(/\s+/g, ' ').trim();
     const el = n.parentElement;
     if (!text || !el) continue;
-    record(el, getComputedStyle(el), text, isHidden(el), false);
+    const hidden = isHidden(el);
+    record(el, getComputedStyle(el), text, hidden, false);
+    addToBlock(el, text, hidden);
   }
 
   for (const p of PROPS) {
     for (const v of Object.keys(examples[p])) examples[p][v] = examples[p][v].map(({ el, ...x }) => x);
   }
-  return { totalChars, hiddenChars, stats, hiddenStats, examples };
+  // 1行の字数は analyze.js で 内容の幅 ÷ font-size から出す
+  const bodyTexts = [];
+  for (const [el, b] of blocks) {
+    if (b.chars < BODY_MIN_CHARS || b.ja / b.chars < BODY_MIN_JA) continue;
+    const cs = getComputedStyle(el);
+    bodyTexts.push({
+      selector: selectorOf(el),
+      fontSize: cs.fontSize,
+      lineHeight: lineHeightOf(cs),
+      contentWidth: Math.max(0, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
+      chars: b.chars,
+      jaRatio: Number((b.ja / b.chars).toFixed(2)),
+      hidden: b.hidden,
+    });
+  }
+  return { totalChars, hiddenChars, stats, hiddenStats, examples, bodyTexts };
 }

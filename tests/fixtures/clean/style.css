@@ -1,0 +1,9 @@
+/* ずれの無いサイト。サイズは Tailwind の段だけ、行間は 1 つ、色は離れた 3 色、どのページも同じ組み合わせ */
+body { margin: 0; color: #1f2937; font-family: "Noto Sans JP", sans-serif; font-size: 16px; line-height: 1.75; }
+header, main, footer { max-width: 576px; margin: 0 auto; padding: 0 16px; }
+a { color: #2563eb; }
+.logo { font-size: 20px; font-weight: 700; }
+nav a, footer p { font-size: 14px; color: #6b7280; }
+h1 { font-size: 36px; }
+h2 { font-size: 24px; }
+@media (max-width: 600px) { h1 { font-size: 30px; } }

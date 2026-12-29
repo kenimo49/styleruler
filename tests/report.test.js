@@ -1,0 +1,115 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+import { fixture, runCli } from './helpers.js';
+
+// kusamitori.com の既知のずれ (docs/DESIGN.md §5 の a〜d・f) を再現したサイトと、ずれの無いサイト
+const KUSAMITORI = ['index.html', 'learn.html', 'article.html'].map((name) => fixture(`kusamitori/${name}`));
+const CLEAN = ['index.html', 'about.html', 'post.html'].map((name) => fixture(`clean/${name}`));
+
+let kusamitori, clean;
+const of = (r, id) => r.json.findings.filter((f) => f.id === id);
+
+before(async () => {
+  [kusamitori, clean] = await Promise.all([runCli([...KUSAMITORI, '--json']), runCli([...CLEAN, '--json'])]);
+}, { timeout: 60_000 });
+
+test('--json は計測結果に summary と findings を足し、指摘は id・page・width・value・hiddenOnly・examples を持つ', () => {
+  const r = kusamitori.json;
+  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings']);
+  assert.deepEqual(Object.keys(r.summary), ['fontSizes', 'fontFamilies', 'combos', 'lineHeights', 'colors', 'pageMax']);
+  assert.ok(r.findings.length > 0);
+  for (const f of r.findings) {
+    for (const key of ['id', 'page', 'width', 'value', 'hiddenOnly', 'examples']) assert.ok(key in f, `${f.id} に ${key} が無い`);
+  }
+});
+
+test('kusamitori を再現したサイト: F3 に 17px・34px (28px・22px)・11.2px・10px、F7 に 11.2px・10px、終了コードは 2', () => {
+  assert.equal(kusamitori.code, 2, kusamitori.stderr);
+  assert.deepEqual(of(kusamitori, 'F3').map((f) => f.value), ['10px', '11.2px', '17px', '22px', '28px', '34px']);
+  assert.ok(of(kusamitori, 'F3').every((f) => f.page === null && !f.hiddenOnly));
+  // c: フッターの © は全ページ・全幅に出る
+  const footer = of(kusamitori, 'F3').find((f) => f.value === '11.2px');
+  assert.equal(footer.examples.length, 6);
+  assert.deepEqual(footer.examples[0].selector, 'small');
+  // F7 はページ (幅) ごと。10px の札は記事だけ
+  const f7 = of(kusamitori, 'F7');
+  assert.equal(f7.length, 6);
+  const smallSizes = (f) => [...new Set(f.examples.map((x) => x.value))];
+  const article = pathToFileURL(KUSAMITORI[2]).href;
+  for (const f of f7) assert.deepEqual(smallSizes(f), f.page === article ? ['10px', '11.2px'] : ['11.2px']);
+});
+
+test('kusamitori を再現したサイト: 行間がサイト全体で 12 種類、14px の行間が 3 種類 (J1)', () => {
+  assert.equal(kusamitori.json.summary.lineHeights, 12);
+  assert.deepEqual(of(kusamitori, 'J1').map((f) => f.value), ['14px: 1.43 / 1.50 / 1.70']);
+});
+
+test('日本語の本文の要素 (selector・fontSize・lineHeight・contentWidth・chars・jaRatio) と、サイズ/行間の組を測る', () => {
+  const article = (width) => kusamitori.json.pages.find((p) => p.url === pathToFileURL(KUSAMITORI[2]).href && p.width === width);
+  assert.deepEqual(article(1366).bodyTexts.map((b) => [b.selector, b.fontSize, b.lineHeight, b.contentWidth, b.hidden]), [
+    ['p', '17px', '1.90', 640, false],
+    ['p', '17px', '1.90', 640, false],
+  ]);
+  assert.deepEqual(article(390).bodyTexts.map((b) => b.contentWidth), [350, 350]);
+  for (const b of article(1366).bodyTexts) assert.ok(b.chars >= 30 && b.jaRatio >= 0.5, JSON.stringify(b));
+  assert.equal(article(1366).stats.sizeLineHeight['11.2px/1.79'], 17);
+  // 30 字未満の段落しかないページには無い
+  assert.deepEqual(kusamitori.json.pages.find((p) => p.url === pathToFileURL(KUSAMITORI[0]).href).bodyTexts, []);
+});
+
+test('ずれの無いサイト: 指摘は 0 件で、終了コードは 0', () => {
+  assert.equal(clean.code, 0, clean.stderr);
+  assert.deepEqual(clean.json.errors, []);
+  assert.deepEqual(clean.json.findings, []);
+  // J2・J3 も判定している (本文の要素はある)
+  assert.ok(clean.json.pages.every((p) => p.bodyTexts.length === 2));
+});
+
+test('--scale を渡すと F3 の目盛りが差し替わる', async () => {
+  const r = await runCli([...KUSAMITORI, '--scale', '10,11.2,12,14,17,18,20,22,24,28,30,34', '--json']);
+  assert.equal(r.code, 2, r.stderr);
+  // 既定で目盛り外の 17px などは出なくなり、Tailwind の段にある 16px が目盛り外になる
+  assert.deepEqual(of(r, 'F3').map((f) => f.value), ['16px']);
+});
+
+test('--scale に数でない値を渡すと、終了コードは 1', async () => {
+  const r = await runCli([KUSAMITORI[0], '--scale', '12,abc'], { json: false });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--scale/);
+});
+
+test('--json と --markdown は同時に指定できない', async () => {
+  const r = await runCli([KUSAMITORI[0], '--json', '--markdown'], { json: false });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--json と --markdown/);
+});
+
+test('--markdown は Markdown の表 (| で始まる行と区切り行) で出す', async () => {
+  const r = await runCli([...KUSAMITORI, '--markdown'], { json: false });
+  assert.equal(r.code, 2, r.stderr);
+  const lines = r.stdout.split('\n');
+  assert.ok(lines.some((l) => /^\|(---\|)+$/.test(l)), r.stdout);
+  assert.ok(lines.some((l) => l.startsWith('| F1 | サイズの種類 | 13 | 8 |')), r.stdout);
+  assert.ok(lines.some((l) => l.startsWith('| サイト全体 | - | 17px |')), r.stdout);
+  assert.ok(lines.includes('### F3 目盛り外のサイズ (6 件)'), r.stdout);
+});
+
+test('既定は端末の表で、サイト全体の数字 → 指摘 → 見えない文字だけの指摘の順に出す', async () => {
+  // basic.html の 9px は display:none の中にだけある
+  const r = await runCli([fixture('basic.html'), '--widths', '1366'], { json: false });
+  assert.equal(r.code, 2, r.stderr);
+  assert.throws(() => JSON.parse(r.stdout));
+  const at = (s) => r.stdout.indexOf(s);
+  assert.ok(at('== サイト全体の数字') === 0, r.stdout);
+  assert.ok(at('== サイト全体の数字') < at('== 指摘') && at('== 指摘') < at('== 見えない文字だけの指摘'), r.stdout);
+  const hiddenPart = r.stdout.slice(at('== 見えない文字だけの指摘'));
+  assert.match(hiddenPart, /9px/);
+  assert.doesNotMatch(hiddenPart, /17px/);
+});
+
+test('見えない文字だけから出た指摘 (display:none の中の 9px) は --json でも hiddenOnly: true', async () => {
+  const r = await runCli([fixture('basic.html'), '--widths', '1366', '--json']);
+  const flags = Object.fromEntries(of(r, 'F3').map((f) => [f.value, f.hiddenOnly]));
+  assert.deepEqual(flags, { '9px': true, '10px': false, '11.2px': false, '13px': false, '17px': false });
+});

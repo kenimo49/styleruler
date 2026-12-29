@@ -1,16 +1,26 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
+import { analyze, DEFAULT_SCALE } from './analyze.js';
+import { formatMarkdown, formatTable } from './report.js';
 import { measurePages } from './run.js';
 import { readSitemap, selectPages } from './sitemap.js';
 import { toPageUrl } from './url.js';
 
-const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000] --json';
+const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000]'
+  + ' [--scale 12,14,16,...] [--json | --markdown]';
 
 class UsageError extends Error {}
 
 const integer = (name, value, min = 0) => {
   if (!/^\d+$/.test(value) || Number(value) < min) {
     throw new UsageError(`--${name} は ${min} 以上の整数で指定してください: ${value}`);
+  }
+  return Number(value);
+};
+
+const positive = (name, value) => {
+  if (!/^\d+(\.\d+)?$/.test(value) || !(Number(value) > 0)) {
+    throw new UsageError(`--${name} は正の数 (px) のカンマ区切りで指定してください: ${value}`);
   }
   return Number(value);
 };
@@ -26,7 +36,9 @@ function parse(argv) {
         widths: { type: 'string', default: '1366,390' },
         'max-pages': { type: 'string', default: '30' },
         delay: { type: 'string', default: '3000' },
+        scale: { type: 'string' },
         json: { type: 'boolean', default: false },
+        markdown: { type: 'boolean', default: false },
       },
     });
   } catch (e) {
@@ -35,12 +47,16 @@ function parse(argv) {
   const { values, positionals } = parsed;
   const widths = values.widths.split(',').map((w) => integer('widths', w.trim(), 1));
   if (!positionals.length && !values.sitemap) throw new UsageError('URL・ファイル・--sitemap のどれかを指定してください');
+  if (values.json && values.markdown) throw new UsageError('--json と --markdown は同時に指定できません');
   return {
     inputs: positionals,
     sitemap: values.sitemap,
     widths,
     maxPages: integer('max-pages', values['max-pages']),
     delay: integer('delay', values.delay),
+    scale: values.scale === undefined ? DEFAULT_SCALE : values.scale.split(',').map((s) => positive('scale', s.trim())),
+    json: values.json,
+    markdown: values.markdown,
   };
 }
 
@@ -72,9 +88,12 @@ async function main(argv) {
     pages: measured.pages,
     errors: [...errors, ...measured.errors],
   };
-  // 表の出力は #2 で作る。今は --json の有無にかかわらず JSON を出す
-  process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-  return result.errors.length ? 1 : 0;
+  Object.assign(result, analyze(result, { scale: opts.scale }));
+  if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  else process.stdout.write(opts.markdown ? formatMarkdown(result) : formatTable(result));
+  // 1ページでも測れなければ 1、指摘があれば 2
+  if (result.errors.length) return 1;
+  return result.findings.length ? 2 : 0;
 }
 
 main(process.argv.slice(2)).then(

@@ -12,7 +12,8 @@ export const CLI = fileURLToPath(new URL(pkg.bin.styleruler, root));
 
 export const fixture = (name) => fileURLToPath(new URL(name, fixtures));
 
-export function runCli(args) {
+// json: false なら stdout を JSON として読まない (表・Markdown の出力)
+export function runCli(args, { json = true } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
@@ -21,6 +22,7 @@ export function runCli(args) {
     child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
     child.on('error', reject);
     child.on('close', (code) => {
+      if (!json) return resolve({ code, stdout, stderr });
       try {
         resolve({ code, stdout, stderr, json: JSON.parse(stdout) });
       } catch (e) {
