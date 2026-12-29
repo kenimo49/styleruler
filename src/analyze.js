@@ -178,8 +178,16 @@ const isJapaneseBody = (b) => b.chars >= BODY_MIN_CHARS && b.jaRatio >= BODY_MIN
 // 1行の字数 = min(要素の字数, 内容の幅 ÷ font-size)
 const lineChars = (b) => Math.min(b.chars, Math.floor(b.contentWidth / px(b.fontSize)));
 
+// F1・J3・P1 で比べる、1ページ (1幅) の数 (サイズの種類・日本語の本文の1行の最大字数・組み合わせの種類)
+export const pageCount = {
+  F1: (p) => Object.keys(countsOf(p, 'fontSize')).length,
+  J3: (p) => Math.max(0, ...(p.bodyTexts ?? []).filter(isJapaneseBody).map(lineChars)),
+  P1: (p) => Object.keys(countsOf(p, 'combo')).length,
+};
+
 // scale は --scale の目盛り (px)。無ければテーマの文字サイズの目盛り (T3)、それも無ければ Tailwind の段 (F3)
-export function analyze(result, { scale } = {}) {
+// only を渡すと、それが true の指摘だけを findings に残してまとめる
+export function analyze(result, { scale, only } = {}) {
   const { pages } = result;
   const findings = [];
   // 指摘 → まとめる単位 (無ければ指摘そのもの)。more は単位ごとの上書きで、F7 は 12px 未満の値ごとに分ける
@@ -404,5 +412,6 @@ export function analyze(result, { scale } = {}) {
     }
   }
 
-  return { summary, findings, groups: groupFindings(findings.flatMap((f) => units.get(f) ?? [f])) };
+  const kept = only ? findings.filter(only) : findings;
+  return { summary, findings: kept, groups: groupFindings(kept.flatMap((f) => units.get(f) ?? [f])) };
 }
