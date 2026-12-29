@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { analyze, DEFAULT_SCALE } from './analyze.js';
+import { compareBaseline, readBaseline } from './baseline.js';
 import { formatMarkdown, formatTable } from './report.js';
 import { measurePages } from './run.js';
 import { readSitemap, selectPages } from './sitemap.js';
 import { toPageUrl } from './url.js';
 
 const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>]'
-  + ' [--delay 3000] [--scale 12,14,16,...] [--json | --markdown]';
+  + ' [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--json | --markdown]';
 
 class UsageError extends Error {}
 
@@ -38,6 +39,7 @@ function parse(argv) {
         'group-depth': { type: 'string' },
         delay: { type: 'string', default: '3000' },
         scale: { type: 'string' },
+        baseline: { type: 'string' },
         json: { type: 'boolean', default: false },
         markdown: { type: 'boolean', default: false },
       },
@@ -57,6 +59,7 @@ function parse(argv) {
     groupDepth: values['group-depth'] === undefined ? undefined : integer('group-depth', values['group-depth'], 1),
     delay: integer('delay', values.delay),
     scale: values.scale === undefined ? DEFAULT_SCALE : values.scale.split(',').map((s) => positive('scale', s.trim())),
+    baseline: values.baseline,
     json: values.json,
     markdown: values.markdown,
   };
@@ -64,6 +67,8 @@ function parse(argv) {
 
 async function main(argv) {
   const opts = parse(argv);
+  // 基準は測る前に読む (読めなければ測らずに 1)
+  const base = opts.baseline === undefined ? null : readBaseline(opts.baseline);
   const urls = [];
   const errors = [];
   for (const arg of opts.inputs) {
@@ -91,10 +96,22 @@ async function main(argv) {
     errors: [...errors, ...measured.errors],
   };
   Object.assign(result, analyze(result, { scale: opts.scale }));
+  const compared = base && compareBaseline(base, result, { scale: opts.scale });
+  if (compared) {
+    const { common, ...diff } = compared;
+    result.baseline = { file: opts.baseline, ...diff };
+  }
   if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   else process.stdout.write(opts.markdown ? formatMarkdown(result) : formatTable(result));
-  // 1ページでも測れなければ 1、指摘があれば 2
+  if (compared && !compared.common) console.error('styleruler: 基準と同じページがありません (増えたページ・消えたページを出します)');
+  // 1ページでも測れなければ 1、指摘があれば 2。
+  // 基準と比べるときは、両方にあるページが無ければ 1、増えた値か新しい指摘があれば 2 (前からあるずれでは 2 にしない)
   if (result.errors.length) return 1;
+  if (compared) {
+    if (!compared.common) return 1;
+    const { added, newGroups } = compared;
+    return newGroups.length || Object.values(added).some((vs) => vs.length) ? 2 : 0;
+  }
   return result.findings.length ? 2 : 0;
 }
 

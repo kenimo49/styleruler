@@ -1,6 +1,6 @@
 // 判定の結果 (analyze.js の summary・findings・groups を足した計測結果) を、端末の表と Markdown の表にする。
 // 指摘は groups (同じ原因の指摘をまとめたもの) を1行ずつ出す。
-// 並びは サイト全体の数字 → 指摘を ID ごと → 見えない文字だけの指摘 (→ 測れなかったページ)。
+// 並びは サイト全体の数字 → 指摘を ID ごと → 見えない文字だけの指摘 (→ 測れなかったページ → 基準との比較)。
 import { partsOf } from './analyze.js';
 
 const TITLES = {
@@ -9,6 +9,8 @@ const TITLES = {
   C1: '文字色の種類', C2: 'ほぼ同じ色', P1: '浮いているページ',
 };
 const SUMMARY_ROWS = [['F1', 'fontSizes'], ['F4', 'fontFamilies'], ['F6', 'combos'], ['J1', 'lineHeights'], ['C1', 'colors']];
+// 基準と比べる値 (baseline.js の VALUE_PROPS)
+const VALUE_TITLES = { fontSize: '文字サイズ', lineHeight: '行間', color: '文字色', combo: '組み合わせ', sizeLineHeight: 'サイズ/行間' };
 const MAX_EXAMPLES = 3;
 const MAX_PAGES = 5;
 
@@ -49,23 +51,43 @@ const pagesCell = (g) => {
   return `${g.count} ページ・幅${hidden ? ` (うち見えない文字だけ ${hidden})` : ''}: ${list}${more}`;
 };
 
+const groupRow = (g) => [pagesCell(g), g.widths.join('・') || '-', g.value, g.message, examplesCell(g)];
+
 const findingTables = (groups) => {
   const ids = [...new Set(groups.map((g) => g.id))];
   return ids.flatMap((id) => {
     const list = groups.filter((g) => g.id === id);
     return [
       { heading: `${id} ${TITLES[id]} (${list.length} 件)`, level: 2 },
-      {
-        header: ['ページ', '幅', '値', '説明', '例'],
-        rows: list.map((g) => [pagesCell(g), g.widths.join('・') || '-', g.value, g.message, examplesCell(g)]),
-      },
+      { header: ['ページ', '幅', '値', '説明', '例'], rows: list.map(groupRow) },
     ];
   });
 };
 
+const valueRows = (values) => Object.entries(values).flatMap(([prop, vs]) => vs.map((v) => [VALUE_TITLES[prop], v]));
+
+// 基準との比較: 増えた値 → 新しい指摘 → 減った値 → 増えたページ → 消えたページ (無いものは出さない)
+function baselineBlocks({ file, added, removed, newGroups, pagesAdded, pagesRemoved }) {
+  const [addedRows, removedRows] = [valueRows(added), valueRows(removed)];
+  const pageTable = (list) => ({ header: ['URL', '幅'], rows: list.map((p) => [p.url, p.width]) });
+  const out = [{ heading: `基準との比較 (${file})`, level: 1 }];
+  if (!addedRows.length && !newGroups.length) out.push({ text: '基準に無かった値・指摘はありません' });
+  if (addedRows.length) out.push({ heading: `増えた値 (${addedRows.length} 件)`, level: 2 }, { header: ['観点', '値'], rows: addedRows });
+  if (newGroups.length) {
+    out.push(
+      { heading: `新しい指摘 (${newGroups.length} 件)`, level: 2 },
+      { header: ['ID', 'ページ', '幅', '値', '説明', '例'], rows: newGroups.map((g) => [g.id, ...groupRow(g)]) },
+    );
+  }
+  if (removedRows.length) out.push({ heading: `減った値 (${removedRows.length} 件)`, level: 2 }, { header: ['観点', '値'], rows: removedRows });
+  if (pagesAdded.length) out.push({ heading: `増えたページ (${pagesAdded.length} 件)`, level: 2 }, pageTable(pagesAdded));
+  if (pagesRemoved.length) out.push({ heading: `消えたページ (${pagesRemoved.length} 件)`, level: 2 }, pageTable(pagesRemoved));
+  return out;
+}
+
 // 見出し ({heading, level})・表 ({header, rows})・文 ({text}) の並び
 function blocks(result) {
-  const { summary, groups, pages, errors, widths } = result;
+  const { summary, groups, pages, errors, widths, baseline } = result;
   const shown = groups.filter((g) => !g.hiddenOnly);
   const hidden = groups.filter((g) => g.hiddenOnly);
   const out = [
@@ -84,6 +106,7 @@ function blocks(result) {
       { header: ['URL', '幅', '理由'], rows: errors.map((e) => [e.url, e.width ?? '-', e.message]) },
     );
   }
+  if (baseline) out.push(...baselineBlocks(baseline));
   return out;
 }
 
