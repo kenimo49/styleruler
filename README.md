@@ -13,8 +13,22 @@ AI っぽいかどうかは見ません。見るのは、そのサイトが自�
 ## 使い方 (開発中)
 
 ```
-styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>] [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--json | --markdown]
+styleruler <url|file|/path>... [--serve <dir>] [--sitemap <url|/path>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>] [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--output <file>] [--json | --markdown]
 ```
+
+`--serve <dir>` を付けると、build したフォルダ `<dir>` を 127.0.0.1 の空いたポートで配り、測り終えたら止めます
+(file:// で開くと `/learn/` のようなリンクや CSS の絶対パスが壊れるので)。`/` で始まる引数 (`/`・`/learn/x/`) と `--sitemap /sitemap-index.xml` は
+そのサーバの URL になります (`--serve` が無いときの `/` で始まる引数は、今までどおりローカルのファイル)。sitemap の `<loc>` に本番のドメインが
+書かれていても、そのサーバのページを開きます。
+
+- パスは、そのままのファイル → 末尾が `/` なら `index.html`、そうでなければ `<パス>.html` → `<パス>/index.html` の順に探します。
+  `<dir>` の外を指すパス (`..`・`%2e%2e`) は 404 です
+- `--serve` で開いたページが 404 なら、測れなかったページとして `errors` に入れます (終了コード 1。パスを打ち間違えたまま通らないように)。
+  `--serve` が無いときの 404 は、今までどおり status のまま測ります
+- `<dir>` が無い・ディレクトリでないときは、測らずに終了コード 1 です
+
+`--output <file>` を付けると、標準出力は変えずに (既定の表・`--markdown`・`--json`)、`--json` と同じ中身の JSON を `<file>` にも書きます
+(`--baseline` を付けたときは `baseline` も入ります)。そのまま次の `--baseline` に渡せます。書けないとき (ディレクトリが無いなど) は終了コード 1 です。
 
 sitemap のページが `--max-pages` を超えるときは、グループごとに均等に選びます。グループは最初の階層 (`/learn/`) ですが、
 最初の階層が言語の接頭辞 (`/ja/`・`/pt-br/` など) なら2階層目まで (`/ja/learn/`) で、言語ごとに均等に回します。
@@ -85,6 +99,47 @@ styleruler src <dir> [--min-token-ratio <0〜1>] [--json | --markdown]
   T5: 正規化すると同じか近い直書きの値 (`.85rem` と `0.85rem`、差が 0.5px 未満の `.74rem` と `.76rem`、`#fff` と `white`、ΔE 3 未満の色) と、そのファイル・行
 
 終了コード: 0 = 指摘なし / 2 = T5 があるか、変数の割合が `--min-token-ratio` を下回る性質がある / 1 = 読めない (対象のファイルが無いときも)
+
+## CI で使う
+
+build したフォルダを styleruler が配って測り、repo に commit した基準 (`styleruler-baseline.json`) と比べて、新しいずれがあれば落とします。
+GitHub Actions の例 (アプリの devDependencies に styleruler を入れておく):
+
+```yaml
+name: styleruler
+on: [pull_request]
+jobs:
+  styleruler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npx styleruler --serve dist --sitemap /sitemap-index.xml --baseline styleruler-baseline.json --output styleruler-result.json --markdown
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: styleruler-result
+          path: styleruler-result.json
+```
+
+- 基準の作り方: 最初は `--baseline` なしで測り (`styleruler --serve dist --sitemap /sitemap-index.xml --output styleruler-baseline.json`)、
+  できた `styleruler-baseline.json` を commit してから、CI に `--baseline styleruler-baseline.json` を入れます。
+  基準のファイルが無いと終了コード 1 です (自動では作りません)
+- 基準の更新: ずれを直した・わざと変えたときは、CI の成果物 (`styleruler-result`) の JSON で `styleruler-baseline.json` を置き換えて commit します
+- 注意: 書体・ブラウザの版が違うと1行の字数などが変わるので、基準は CI と同じ環境で作ります (手元の Mac で作った基準を CI で使うと、
+  書体の違いで新しい指摘が出ることがあります。最初の基準も CI の成果物の JSON から作るのが確実です)。
+  操作しないと出ない要素 (クリックの後に出る注記など) は測れません
+
+終了コードと CI の成否:
+
+- 0 = 基準から増えた値も新しい指摘も無い → 通す (前からあるずれでは落ちない)
+- 2 = 増えた値か新しい指摘がある → 落とす (Markdown の「基準との比較」を見て直すか、わざとなら基準を更新する)
+- 1 = 測れなかったページがある (`--serve` で 404 のパスも)・基準のファイルが無い/読めない・基準と同じページが無い・`<dir>` が無い・`--output` を書けない → 落とす (build・パス・基準のファイルを直す)
 
 ## License
 
