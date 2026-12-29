@@ -127,10 +127,11 @@ test('最下部までスクロールしてから測るので、遅延描画の�
   assert.equal(pageOf('lazy.html').stats.fontSize['15px'], 7);
 });
 
-test('文字ごとに役割 (見出し・本文) を決め、"<役割> <サイズ>/<行間>" の組を roleLineHeight に数える。J1 は同じ役割の中で比べる', async () => {
-  const [heading, body] = await Promise.all(['heading.html', 'body.html']
-    .map((name) => runCli([fixture(`roles/${name}`), '--widths', '1366', '--json'])));
-  const J1 = (r) => r.json.findings.filter((f) => f.id === 'J1');
+const runRoles = (...names) => Promise.all(names.map((name) => runCli([fixture(`roles/${name}`), '--widths', '1366', '--json'])));
+const J1 = (r) => r.json.findings.filter((f) => f.id === 'J1');
+
+test('文字ごとに役割 (見出し・本文・操作) を決め、"<役割> <サイズ>/<行間>" の組を roleLineHeight に数える。J1 は同じ役割の中で比べる', async () => {
+  const [heading, body] = await runRoles('heading.html', 'body.html');
 
   // 同じ 16px の h2 (1.375) と p (1.625) だけのページ: 役割で分けているので J1 は出ない
   const [h] = heading.json.pages;
@@ -142,13 +143,40 @@ test('文字ごとに役割 (見出し・本文) を決め、"<役割> <サイ�
   // 同じ 16px の p が 1.625 と 2.0: 本文の J1 が1件
   assert.deepEqual(J1(body).map((f) => [f.value, f.message]), [['16px (本文): 1.63 / 2.00', '同じ 16px の本文で行間が 2 種類']]);
   assert.deepEqual(J1(body)[0].examples.map((x) => [x.value, x.selector]), [['body 16px/1.63', 'p'], ['body 16px/2.00', 'p.loose']]);
-  // p の中の font-weight: 700 の span は見出しに数える
+  // p の中の font-weight: 700 の span は、ブロック (p) が太字でないので本文に数える
   const [b] = body.json.pages;
-  assert.equal(b.stats.roleLineHeight['heading 16px/1.63'], 4);
-  assert.deepEqual(b.examples.roleLineHeight['heading 16px/1.63'], [
-    { selector: 'span.strong', text: '太字の札', hidden: false, placeholder: false },
+  assert.deepEqual(Object.keys(b.stats.roleLineHeight), ['body 16px/1.63', 'body 16px/2.00']);
+  assert.deepEqual(b.examples.roleLineHeight['body 16px/1.63'].map((x) => [x.selector, x.text]), [
+    ['p', '本文の行間は 1.625 です。'], ['span.strong', '太字の札'],
   ]);
-  assert.ok(!b.examples.roleLineHeight['body 16px/1.63'].some((x) => x.selector === 'span.strong'));
+});
+
+test('J1 の見出しの太さはブロックで見る: 太字 (700) のブロックは見出し、本文の段落の中の太字 (b) は本文に数え、見出しの J1 を作らない', async () => {
+  const [bold] = await runRoles('bold.html');
+  const [p] = bold.json.pages;
+  // display: block の span と p が font-weight: 700 (1.375) なら見出し、行間 2.0 の p の中の b は本文
+  assert.deepEqual(p.stats.roleLineHeight, { 'heading 16px/1.38': 12, 'body 16px/2.00': 25 });
+  assert.deepEqual(p.examples.roleLineHeight['heading 16px/1.38'].map((x) => x.selector), ['span.title', 'p.lead']);
+  assert.deepEqual(p.examples.roleLineHeight['body 16px/2.00'].map((x) => [x.selector, x.text]), [
+    ['p', '本文の行間は 2 です。'], ['b', '本文の中の太字'],
+  ]);
+  // b を見出しに数えると「16px の見出しで 1.38 / 2.00」になるが、本文なので J1 は出ない
+  assert.deepEqual(J1(bold), []);
+});
+
+test('自分か祖先が button・label・summary・[role=button] などの字 (placeholder も) は roleLineHeight で control に数え、J1 には出さない', async () => {
+  const [control] = await runRoles('control.html');
+  const [p] = control.json.pages;
+  assert.deepEqual(Object.keys(p.stats.roleLineHeight).sort(), ['body 16px/1.63', 'control 16px/1.50', 'control 16px/normal']);
+  assert.deepEqual(p.examples.roleLineHeight['control 16px/1.50'].map((x) => [x.selector, x.text]), [
+    ['label.font-bold', '名前'], ['#submit', '送る'], ['b', '消す'], ['summary.flex', 'くわしく'],
+  ]);
+  assert.deepEqual(p.examples.roleLineHeight['control 16px/normal'].map((x) => [x.selector, x.placeholder]), [['input', true]]);
+  // 開いた details の中の p は本文のまま
+  assert.deepEqual(p.examples.roleLineHeight['body 16px/1.63'].map((x) => x.text), ['本文の行間は 1.625 です。', '開いた中身は本文です。']);
+  // 操作 (1.50) と本文 (1.63) は比べないので、同じ 16px でも J1 は出ない
+  assert.deepEqual(Object.keys(p.stats.sizeLineHeight).sort(), ['16px/1.50', '16px/1.63', '16px/normal']);
+  assert.deepEqual(J1(control), []);
 });
 
 test('読み込めない URL は errors に入り、他のページの結果は出て、終了コードは 1', async () => {
