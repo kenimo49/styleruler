@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { measurePages } from './run.js';
+import { readSitemap, selectPages } from './sitemap.js';
+import { toPageUrl } from './url.js';
+
+const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000] --json';
+
+class UsageError extends Error {}
+
+const integer = (name, value, min = 0) => {
+  if (!/^\d+$/.test(value) || Number(value) < min) {
+    throw new UsageError(`--${name} は ${min} 以上の整数で指定してください: ${value}`);
+  }
+  return Number(value);
+};
+
+function parse(argv) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        sitemap: { type: 'string' },
+        widths: { type: 'string', default: '1366,390' },
+        'max-pages': { type: 'string', default: '30' },
+        delay: { type: 'string', default: '3000' },
+        json: { type: 'boolean', default: false },
+      },
+    });
+  } catch (e) {
+    throw new UsageError(e.message);
+  }
+  const { values, positionals } = parsed;
+  const widths = values.widths.split(',').map((w) => integer('widths', w.trim(), 1));
+  if (!positionals.length && !values.sitemap) throw new UsageError('URL・ファイル・--sitemap のどれかを指定してください');
+  return {
+    inputs: positionals,
+    sitemap: values.sitemap,
+    widths,
+    maxPages: integer('max-pages', values['max-pages']),
+    delay: integer('delay', values.delay),
+  };
+}
+
+async function main(argv) {
+  const opts = parse(argv);
+  const urls = [];
+  const errors = [];
+  for (const arg of opts.inputs) {
+    try {
+      urls.push(toPageUrl(arg));
+    } catch (e) {
+      errors.push({ url: arg, width: null, message: e.message });
+    }
+  }
+  if (opts.sitemap) {
+    const sm = await readSitemap(opts.sitemap);
+    errors.push(...sm.errors);
+    if (sm.replaced.length) {
+      const origin = new URL(opts.sitemap).origin;
+      console.error(`styleruler: sitemap の <loc> の ${sm.replaced.join(', ')} を ${origin} に置き換えて開きます`);
+    }
+    urls.push(...selectPages(sm.pages, opts.maxPages));
+  }
+  const measured = await measurePages([...new Set(urls)], opts);
+  const result = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    widths: opts.widths,
+    pages: measured.pages,
+    errors: [...errors, ...measured.errors],
+  };
+  // 表の出力は #2 で作る。今は --json の有無にかかわらず JSON を出す
+  process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  return result.errors.length ? 1 : 0;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => { process.exitCode = code; },
+  (e) => {
+    console.error(`styleruler: ${e.message}`);
+    if (e instanceof UsageError) console.error(USAGE);
+    process.exitCode = 1;
+  },
+);

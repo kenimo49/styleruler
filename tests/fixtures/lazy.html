@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>遅延描画</title>
+</head>
+<body style="margin:0; font-size:16px">
+  <p>最初の文字</p>
+  <div style="height:3000px"></div>
+  <div id="sentinel"></div>
+  <script>
+    new IntersectionObserver((entries, io) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      const p = document.createElement('p');
+      p.style.fontSize = '15px';
+      p.textContent = '遅延で出た文字';
+      document.body.append(p);
+    }).observe(document.getElementById('sentinel'));
+  </script>
+</body>
+</html>
