@@ -14,9 +14,9 @@ before(async () => {
   [kusamitori, clean] = await Promise.all([runCli([...KUSAMITORI, '--json']), runCli([...CLEAN, '--json'])]);
 }, { timeout: 60_000 });
 
-test('--json は計測結果に summary と findings を足し、指摘は id・page・width・value・hiddenOnly・examples を持つ', () => {
+test('--json は計測結果に summary・findings・groups を足し、指摘は id・page・width・value・hiddenOnly・examples を持つ', () => {
   const r = kusamitori.json;
-  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings']);
+  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings', 'groups']);
   assert.deepEqual(Object.keys(r.summary), ['fontSizes', 'fontFamilies', 'combos', 'lineHeights', 'colors', 'pageMax']);
   assert.ok(r.findings.length > 0);
   for (const f of r.findings) {
@@ -38,6 +38,59 @@ test('kusamitori を再現したサイト: F3 に 17px・34px (28px・22px)・11
   const smallSizes = (f) => [...new Set(f.examples.map((x) => x.value))];
   const article = pathToFileURL(KUSAMITORI[2]).href;
   for (const f of f7) assert.deepEqual(smallSizes(f), f.page === article ? ['10px', '11.2px'] : ['11.2px']);
+});
+
+test('kusamitori を再現したサイト: groups では F7 が 12px 未満の値ごとに1つ (11.2px は 6 ページ・幅)、P1 は記事の2幅で1つ', () => {
+  const [index, learn, article] = KUSAMITORI.map((f) => pathToFileURL(f).href);
+  const groups = (id) => kusamitori.json.groups.filter((g) => g.id === id).map((g) => [g.value, g.count, g.pages, g.widths, g.hiddenOnly]);
+  assert.deepEqual(groups('F7'), [
+    ['11.2px', 6, [index, learn, article], [1366, 390], false],
+    ['10px', 2, [article], [1366, 390], false],
+  ]);
+  assert.deepEqual(groups('P1'), [[8, 2, [article], [1366, 390], false]]);
+  // findings は1件ずつのまま
+  assert.equal(of(kusamitori, 'F7').length, 6);
+  assert.equal(of(kusamitori, 'P1').length, 2);
+});
+
+// 表・Markdown の ID の節の、データの行
+const sectionRows = (out, heading, skip) => {
+  const lines = out.split('\n');
+  const start = lines.indexOf(heading);
+  assert.ok(start >= 0, `${heading} が無い\n${out}`);
+  const end = lines.indexOf('', start + skip);
+  return lines.slice(start + skip, end < 0 ? undefined : end);
+};
+
+test('kusamitori を再現したサイト: 表 (既定) と --markdown は groups を1行ずつ出し、フッターの 11.2px の F7 は1行で「6 ページ・幅」', async () => {
+  const [table, md] = await Promise.all([
+    runCli(KUSAMITORI, { json: false }),
+    runCli([...KUSAMITORI, '--markdown'], { json: false }),
+  ]);
+  assert.equal(table.code, 2, table.stderr);
+  assert.equal(md.code, 2, md.stderr);
+  const [index, learn, article] = KUSAMITORI.map((f) => pathToFileURL(f).href);
+  const pagesOf11 = `6 ページ・幅: ${index}・${learn}・${article}`;
+
+  // 表: 見出し・列名・区切りの次がデータの行
+  const f7 = sectionRows(table.stdout, '-- F7 小さすぎる字 (2 件) --', 3);
+  assert.equal(f7.length, 2, table.stdout);
+  assert.equal(f7.filter((l) => l.includes('11.2px')).length, 1, table.stdout);
+  assert.ok(f7[0].startsWith(pagesOf11), f7[0]);
+  assert.match(f7[0], /1366・390 +11\.2px +12px 未満の文字が 17 字 \(全字数の 12\.1%〜30\.9%\)/);
+  assert.ok(f7[1].startsWith(`2 ページ・幅: ${article} `), f7[1]);
+  assert.equal(sectionRows(table.stdout, '-- P1 浮いているページ (1 件) --', 3).length, 1, table.stdout);
+  assert.match(table.stdout, /^== 指摘 \(10 件\) ==$/m);
+
+  // Markdown: 見出し・空行・列名・区切りの次がデータの行
+  const mdF7 = sectionRows(md.stdout, '### F7 小さすぎる字 (2 件)', 4);
+  assert.equal(mdF7.length, 2, md.stdout);
+  assert.ok(mdF7[0].startsWith(`| ${pagesOf11} | 1366・390 | 11.2px | 12px 未満の文字が 17 字 (全字数の 12.1%〜30.9%) |`), mdF7[0]);
+  assert.ok(mdF7[1].startsWith(`| 2 ページ・幅: ${article} | 1366・390 | 10px | 12px 未満の文字が 5 字 (全字数の 3.5%) |`), mdF7[1]);
+  const mdP1 = sectionRows(md.stdout, '### P1 浮いているページ (1 件)', 4);
+  assert.deepEqual(mdP1.map((l) => l.split(' | ').slice(0, 3)), [[`| 2 ページ・幅: ${article}`, '1366・390', '8']]);
+  // 浮いている理由の見出しの組み合わせは、幅ごとに違うものが並ぶ
+  assert.ok(mdP1[0].endsWith('| 17px/400/Noto Sans JP (77 字); 34px/700/Noto Sans JP (10 字); 28px/700/Noto Sans JP (10 字); ほか 2 件 |'), mdP1[0]);
 });
 
 test('kusamitori を再現したサイト: 行間がサイト全体で 12 種類、14px の行間が 3 種類 (J1)', () => {

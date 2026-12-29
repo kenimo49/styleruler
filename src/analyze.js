@@ -2,6 +2,8 @@
 // (docs/DESIGN.md §3 の F1 F2 F3 F4 F6 F7 J1 J2 J3 C1 C2 P1) を判定する。ブラウザは使わない。
 // 指摘は {id, page, width, value, message, hiddenOnly, examples}。サイト全体の指摘は page・width が null。
 // hiddenOnly は、見えない文字を除くと出なくなる指摘。
+// groups は、同じ id・value で page・width だけが違う指摘をまとめたもの
+// {id, value, message, count, pages, widths, hiddenOnly, examples}。F7 は 12px 未満の値ごとにまとめる。
 
 // F3 の目盛りの既定 (Tailwind の段、px)
 export const DEFAULT_SCALE = [12, 14, 16, 18, 20, 24, 30, 36, 48, 60, 72, 96, 128];
@@ -18,6 +20,7 @@ const NEAR_COLOR_DE = 3; // C2
 const FLOAT_RATIO = 1.5; // P1
 const ERROR_STATUS = 400; // P1 で比べないページ
 const MAX_BODY_EXAMPLES = 5;
+const MAX_GROUP_EXAMPLES = 5;
 
 // summary のキーと、数える性質
 const SUMMARY = { fontSizes: 'fontSize', fontFamilies: 'fontFamily', combos: 'combo', lineHeights: 'lineHeight', colors: 'color' };
@@ -25,6 +28,20 @@ const SUMMARY = { fontSizes: 'fontSize', fontFamilies: 'fontFamily', combos: 'co
 const px = (v) => parseFloat(v);
 const byPx = (a, b) => px(a) - px(b);
 const round = (n) => Number(n.toFixed(2));
+const percent = (n) => `${n.toFixed(1)}%`;
+
+// 最小〜最大 (同じなら1つ)
+const range = (xs, fmt = String) => {
+  const [lo, hi] = [fmt(Math.min(...xs)), fmt(Math.max(...xs))];
+  return lo === hi ? lo : `${lo}〜${hi}`;
+};
+
+// 並びから1つずつ交互に
+const interleave = (lists) => Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.map((l) => l[i]))
+  .flat().filter(Boolean);
+
+// 見える文字の例を先に
+const firstShown = (list) => list.find((x) => !x.hidden) ?? list[0];
 
 // 値ごとの文字数。visible なら見えない文字の分を引き、見える文字の無い値は除く
 const countsOf = (page, prop, visible = false) => {
@@ -65,14 +82,57 @@ const pageExamples = (page, prop, value) => (page.examples[prop]?.[value] ?? [])
 
 // 値が出ているページ・幅ごとに、要素の例を1つずつ (見える文字の例を先に)。
 // 値が複数なら、どの値の例も先頭の方に来るよう交互に並べる
-const siteExamples = (pages, prop, ...values) => {
-  const lists = values.map((value) => pages.flatMap((p) => {
-    const list = p.examples[prop]?.[value] ?? [];
-    const ex = list.find((x) => !x.hidden) ?? list[0];
-    return ex ? [{ page: p.url, width: p.width, value, ...ex }] : [];
-  }));
-  return Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.map((l) => l[i]))
-    .flat().filter(Boolean);
+const siteExamples = (pages, prop, ...values) => interleave(values.map((value) => pages.flatMap((p) => {
+  const ex = firstShown(p.examples[prop]?.[value] ?? []);
+  return ex ? [{ page: p.url, width: p.width, value, ...ex }] : [];
+})));
+
+// まとめた指摘の、ページ・幅と hiddenOnly (表でページに幅を添えるのに使う。JSON には出さない)
+const PARTS = new WeakMap();
+export const partsOf = (group) => PARTS.get(group);
+
+// まとめた指摘の例。1件ならその例のまま。2件以上なら、要素の例はページ・幅ごとに1件
+// (見える文字のページ・幅を先に)、値と字数の例 (F1・P1) は同じ値を重ねずに交互に並べる。どちらも最大5件
+const groupExamples = (list) => {
+  if (list.length === 1) return list[0].examples;
+  const lists = list.map((u) => u.examples);
+  if (lists.flat().every((ex) => ex.page === undefined)) {
+    const seen = new Set();
+    return interleave(lists).filter((ex) => {
+      if (seen.has(ex.value)) return false;
+      seen.add(ex.value);
+      return true;
+    }).slice(0, MAX_GROUP_EXAMPLES);
+  }
+  return [...list].sort((a, b) => a.hiddenOnly - b.hiddenOnly)
+    .flatMap((u) => (u.examples.length ? [firstShown(u.examples)] : []))
+    .slice(0, MAX_GROUP_EXAMPLES);
+};
+
+// 同じ id・value で page・width だけが違う指摘を1つにまとめる。サイト全体の指摘はそのまま1グループ。
+// 説明は、say があればページ・幅ごとの数 (nums) を最小〜最大にして作り直す
+const groupFindings = (units) => {
+  const byKey = new Map();
+  for (const u of units) {
+    const key = u.page === null ? u : `${u.id} ${u.value}`;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(u);
+  }
+  return [...byKey.values()].map((list) => {
+    const [first] = list;
+    const group = {
+      id: first.id,
+      value: first.value,
+      message: first.say ? first.say(list.map((u) => u.nums)) : first.message,
+      count: list.length,
+      pages: [...new Set(list.map((u) => u.page).filter((p) => p !== null))],
+      widths: [...new Set(list.map((u) => u.width).filter((w) => w !== null))],
+      hiddenOnly: list.every((u) => u.hiddenOnly),
+      examples: groupExamples(list),
+    };
+    PARTS.set(group, list.map(({ page, width, hiddenOnly }) => ({ page, width, hiddenOnly })));
+    return group;
+  });
 };
 
 // rgb()/rgba() → {r, g, b, alpha}
@@ -106,6 +166,12 @@ const lineChars = (b) => Math.min(b.chars, Math.floor(b.contentWidth / px(b.font
 export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
   const { pages } = result;
   const findings = [];
+  // 指摘 → まとめる単位 (無ければ指摘そのもの)。more は単位ごとの上書きで、F7 は 12px 未満の値ごとに分ける
+  const units = new Map();
+  const add = (f, ...more) => {
+    findings.push(f);
+    if (more.length) units.set(f, more.map((m) => ({ ...f, ...m })));
+  };
 
   // サイト全体の値ごとの文字数 (全部・見える文字だけ)
   const site = {};
@@ -156,16 +222,22 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
 
   // F6 (組み合わせの種類) は summary.combos に出し、P1 で使う
 
-  // F7: 12px 未満の文字
+  // F7: 12px 未満の文字。まとめるのは 12px 未満の値ごとで、割合・hiddenOnly・例はその値の字だけで決める
+  const sayF7 = (ns) => `${SMALL_PX}px 未満の文字が ${range(ns.map((x) => x.chars))} 字`
+    + ` (全字数の ${range(ns.map((x) => x.ratio), percent)})`;
   for (const p of pages) {
     const counts = countsOf(p, 'fontSize');
     const small = Object.keys(counts).filter((v) => px(v) < SMALL_PX).sort(byPx);
     if (!small.length) continue;
     const n = small.reduce((sum, v) => sum + counts[v], 0);
     const visible = countsOf(p, 'fontSize', true);
-    findings.push(finding('F7', p, `${(n / p.totalChars * 100).toFixed(1)}%`,
+    const f = finding('F7', p, percent(n / p.totalChars * 100),
       `${SMALL_PX}px 未満の文字が ${n} 字 (全 ${p.totalChars} 字のうち。${small.join('・')})`,
-      !small.some((v) => v in visible), small.flatMap((v) => pageExamples(p, 'fontSize', v))));
+      !small.some((v) => v in visible), small.flatMap((v) => pageExamples(p, 'fontSize', v)));
+    add(f, ...small.map((v) => ({
+      value: v, hiddenOnly: !(v in visible), examples: pageExamples(p, 'fontSize', v),
+      nums: { chars: counts[v], ratio: counts[v] / p.totalChars * 100 }, say: sayF7,
+    })));
   }
 
   // J1: 同じサイズなのに行間が違う組 (行間の種類数は summary.lineHeights)
@@ -195,11 +267,15 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
       groups.get(lh).push(b);
     }
     for (const [lh, list] of groups) {
-      const message = lh === 'normal'
-        ? `日本語の本文の行間が指定されていない (normal、${list.length} 要素)`
-        : `日本語の本文の行間が ${lh} (${minLh}〜${maxLh.toFixed(1)} の外、${list.length} 要素)`;
-      findings.push(finding('J2', p, lh, message, list.every((b) => b.hidden),
-        list.slice(0, MAX_BODY_EXAMPLES).map((b) => ({ page: p.url, width: p.width, ...b }))));
+      const say = (ns) => {
+        const n = range(ns.map((x) => x.elements));
+        return lh === 'normal'
+          ? `日本語の本文の行間が指定されていない (normal、${n} 要素)`
+          : `日本語の本文の行間が ${lh} (${minLh}〜${maxLh.toFixed(1)} の外、${n} 要素)`;
+      };
+      const nums = { elements: list.length };
+      add(finding('J2', p, lh, say([nums]), list.every((b) => b.hidden),
+        list.slice(0, MAX_BODY_EXAMPLES).map((b) => ({ page: p.url, width: p.width, ...b }))), { nums, say });
     }
   }
 
@@ -210,9 +286,11 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
       .filter((b) => b.lineChars > MAX_LINE_CHARS)
       .sort((a, b) => b.lineChars - a.lineChars);
     if (!long.length) continue;
-    findings.push(finding('J3', p, long[0].lineChars,
-      `日本語の本文の1行が最大 ${long[0].lineChars} 字 (${MAX_LINE_CHARS} 字超が ${long.length} 要素)`,
-      long.every((b) => b.hidden), long.slice(0, MAX_BODY_EXAMPLES)));
+    const say = (ns) => `日本語の本文の1行が最大 ${long[0].lineChars} 字`
+      + ` (${MAX_LINE_CHARS} 字超が ${range(ns.map((x) => x.elements))} 要素)`;
+    const nums = { elements: long.length };
+    add(finding('J3', p, long[0].lineChars, say([nums]),
+      long.every((b) => b.hidden), long.slice(0, MAX_BODY_EXAMPLES)), { nums, say });
   }
 
   // C1 (文字色の種類) は summary.colors・summary.pageMax.colors に出す
@@ -245,10 +323,13 @@ export function analyze(result, { scale = DEFAULT_SCALE } = {}) {
       // 例は、同じ幅のほかのページに無い組み合わせ
       const others = new Set(combos.filter((_, k) => k !== i).flatMap((c) => Object.keys(c)));
       const own = Object.fromEntries(Object.entries(combos[i]).filter(([v]) => !others.has(v)));
-      findings.push(finding('P1', p, n, `組み合わせが ${n} 種類 (幅 ${width} の中央値 ${med} の ${FLOAT_RATIO} 倍超)`,
-        Object.keys(countsOf(p, 'combo', true)).length <= med * FLOAT_RATIO, valueExamples(own)));
+      const say = (ns) => `組み合わせが ${n} 種類 (幅 ${[...new Set(ns.map((x) => x.width))].join('・')}`
+        + ` の中央値 ${range(ns.map((x) => x.median))} の ${FLOAT_RATIO} 倍超)`;
+      const nums = { width, median: med };
+      add(finding('P1', p, n, say([nums]),
+        Object.keys(countsOf(p, 'combo', true)).length <= med * FLOAT_RATIO, valueExamples(own)), { nums, say });
     }
   }
 
-  return { summary, findings };
+  return { summary, findings, groups: groupFindings(findings.flatMap((f) => units.get(f) ?? [f])) };
 }
