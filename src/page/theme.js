@@ -2,7 +2,8 @@
 // ページが読み込んだ CSS のテーマ (CSS 変数) を、そのページ・幅で <html> に効いている計算値で読む (var() は解けた値)。
 // 名前は、読めたシートのルート向けのセレクタ (@media などの中も) にある --* と、<html> の計算値に出ている --*。
 // 読めないシート (別オリジンで CORS なし、file:// のページの <link>) は飛ばして、skipped に URL を残す。
-// {colors: {名前: rgb()}, sizes: {名前: px}, lengths: {名前: 値}, skipped: [URL]}
+// rootFontSize は <html> の文字サイズ (px の数。rem はこの値で px になる)。
+// {colors: {名前: rgb()}, sizes: {名前: px}, lengths: {名前: 値}, rootFontSize: px, skipped: [URL]}
 export function readTheme() {
   // Tailwind (--tw-*)・UnoCSS (--un-*) が全要素に置く内部の値はテーマに入れない
   const INTERNAL = /^--(?:tw|un)-/;
@@ -89,5 +90,5 @@ export function readTheme() {
     if (!color && SIZE_NAME.test(name) && CSS.supports('font-size', value)) sizes[name] = resolve('font-size', value);
   }
   probe.remove();
-  return { colors, sizes, lengths, skipped };
+  return { colors, sizes, lengths, rootFontSize: parseFloat(root.fontSize), skipped };
 }

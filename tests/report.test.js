@@ -114,7 +114,7 @@ test('kusamitori を再現したサイト: #9aa19b の字が #f2f1ea の地の�
   const [index, , article] = KUSAMITORI.map((f) => pathToFileURL(f).href);
   assert.deepEqual(of(kusamitori, 'C4').map((f) => [f.page, f.width, f.value, f.hiddenOnly]), [[null, null, pair, false]]);
   const [c4] = of(kusamitori, 'C4');
-  assert.match(c4.message, /^コントラスト 2\.33:1 \(4\.5:1 未満、4 ページ・幅に出ている\)$/);
+  assert.match(c4.message, /^コントラスト 2\.3:1 \(4\.5:1 未満、4 ページ・幅に出ている\)$/);
   // 日付の札は一覧に2つ、記事に1つ
   assert.equal(kusamitori.json.pages.find((p) => p.url === index).examples.colorPair[pair].length, 2);
   assert.deepEqual(c4.examples.map((x) => [x.page, x.width, x.selector]), [

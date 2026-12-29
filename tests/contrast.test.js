@@ -37,9 +37,9 @@ test('C4: WCAG の比が 4.5 未満の組を比の低い順に1件ずつ出し�
     [null, null, `rgb(158, 158, 158) on ${WHITE}`, false],
     [null, null, `rgb(148, 148, 148) on ${WHITE}`, false],
   ]);
-  assert.match(c4[0].message, /^コントラスト 2\.68:1 \(4\.5:1 未満、1 ページ・幅に出ている\)$/);
+  assert.match(c4[0].message, /^コントラスト 2\.6:1 \(4\.5:1 未満、1 ページ・幅に出ている\)$/);
   // 3.03:1 の灰色: 普通の字は出て、同じ組の大きい字 (24px・19px の太字) は例に入らない
-  assert.match(c4[1].message, /^コントラスト 3\.03:1 /);
+  assert.match(c4[1].message, /^コントラスト 3\.0:1 /);
   assert.deepEqual(c4[1].examples.map((x) => x.selector), ['p.gray']);
   assert.deepEqual(selectors(`rgb(148, 148, 148) on ${WHITE} (large)`), ['p.gray.big', 'p.gray.bold']);
 });

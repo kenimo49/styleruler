@@ -208,6 +208,16 @@ test('C2: ΔE (CIE76) が 3 未満の別の色の組を指摘し、透明度の�
   assert.deepEqual(of(run([page({ texts: colors('rgb(51, 51, 51)', 'rgb(102, 102, 102)', 'rgb(51, 102, 153)') })]), 'C2'), []);
 });
 
+test('C2: ΔE は小数1桁に切り捨てて出す (2.98 は 3.0 でなく 2.9)。判定は切り捨てる前の値', () => {
+  // rgb(76, 76, 76) と rgb(83, 83, 83) は ΔE 2.98
+  const r = run([page({ texts: [{ color: 'rgb(76, 76, 76)' }, { color: 'rgb(83, 83, 83)' }] })]);
+  assert.deepEqual(of(r, 'C2').map((f) => [f.value, f.message]), [
+    ['rgb(76, 76, 76) / rgb(83, 83, 83)', 'ΔE 2.9 の別の色 (3 未満)'],
+  ]);
+  // rgb(76, 76, 76) と rgb(84, 84, 84) は ΔE 3.4 なので出ない
+  assert.deepEqual(of(run([page({ texts: [{ color: 'rgb(76, 76, 76)' }, { color: 'rgb(84, 84, 84)' }] })]), 'C2'), []);
+});
+
 // 組み合わせが n 種類のページ
 const combos = (n, opts) => page({ ...opts, texts: Array.from({ length: n }, (_, i) => ({ fontSize: `${12 + i}px` })) });
 
@@ -493,6 +503,21 @@ test('T3・C3: ページ (幅) ごとに、そのページのテーマ (無け�
   assert.deepEqual(of(run(input, { scale: [16] }), 'T3'), []);
 });
 
+test('T3: そのページ・幅の <html> の文字サイズ (theme.rootFontSize) も目盛りに入れる。テーマに文字サイズが無ければ F3 のまま', () => {
+  // テーマに --text-base が無く、本文が <html> の既定の 16px
+  const r = run([
+    themed({ sizes: { '--text-sm': '14px' }, rootFontSize: 16 }, { texts: sizes(16, 14, 10) }),
+    themed({ sizes: { '--text-sm': '14px' }, rootFontSize: 10 }, { url: B, texts: sizes(10, 16) }),
+  ]);
+  // 10px は B では目盛りにあるが A には無い。16px は A では目盛りにあるが B には無い
+  assert.deepEqual(of(r, 'T3').map((f) => [f.value, f.examples.map((x) => x.page)]), [['10px', [A]], ['16px', [B]]]);
+  // rootFontSize の無い計測結果は、テーマの目盛りだけと比べる
+  assert.deepEqual(of(run([themed({ sizes: { '--text-sm': '14px' } }, { texts: sizes(16) })]), 'T3').map((f) => f.value), ['16px']);
+  // テーマに文字サイズが無ければ、<html> の文字サイズがあっても T2 と F3 (Tailwind の段)
+  const none = run([themed({ rootFontSize: 17 }, { texts: sizes(17) })]);
+  assert.deepEqual([of(none, 'T2').map((f) => f.value), of(none, 'F3').map((f) => f.value), of(none, 'T3')], [['colors', 'sizes'], ['17px'], []]);
+});
+
 // 文字色 × 背景色の組 (src/page/measure.js の stats.colorPair) を足したページ。pairs は [組, 字数, 見えない字か]
 const paired = (pairs, opts) => {
   const p = page(opts);
@@ -519,13 +544,23 @@ test('C4: 組ごとに WCAG の比を出し、4.5 未満 (大きい字は 3 未�
     paired([[dim, 6], ['rgb(255, 255, 255) on (unknown)', 2]], { url: B }),
   ]);
   assert.deepEqual(of(r, 'C4').map((f) => [f.page, f.value, f.message, f.hiddenOnly]), [
-    [null, 'rgb(200, 200, 200) on rgb(255, 255, 255)', 'コントラスト 1.67:1 (4.5:1 未満、1 ページ・幅に出ている)', true],
-    [null, 'rgb(170, 170, 170) on rgb(255, 255, 255)', 'コントラスト 2.32:1 (大きい字で 3:1 未満、1 ページ・幅に出ている)', false],
-    [null, dim, 'コントラスト 2.33:1 (4.5:1 未満、2 ページ・幅に出ている)', false],
+    [null, 'rgb(200, 200, 200) on rgb(255, 255, 255)', 'コントラスト 1.6:1 (4.5:1 未満、1 ページ・幅に出ている)', true],
+    [null, 'rgb(170, 170, 170) on rgb(255, 255, 255)', 'コントラスト 2.3:1 (大きい字で 3:1 未満、1 ページ・幅に出ている)', false],
+    [null, dim, 'コントラスト 2.3:1 (4.5:1 未満、2 ページ・幅に出ている)', false],
   ]);
   assert.deepEqual(of(r, 'C4')[2].examples.map((x) => [x.page, x.value]), [[A, dim], [B, dim]]);
   assert.equal(r.summary.c4Skipped, 9);
   assert.equal(run([page()]).summary.c4Skipped, 0);
+});
+
+test('C4: 比は小数1桁に切り捨てて出す (4.48 は 4.5 でなく 4.4)。判定は切り捨てる前の値', () => {
+  const r = run([paired([
+    ['rgb(119, 119, 119) on rgb(255, 255, 255)', 5], // 4.48:1
+    ['rgb(118, 118, 118) on rgb(255, 255, 255)', 5], // 4.54:1
+  ])]);
+  assert.deepEqual(of(r, 'C4').map((f) => [f.value, f.message]), [
+    ['rgb(119, 119, 119) on rgb(255, 255, 255)', 'コントラスト 4.4:1 (4.5:1 未満、1 ページ・幅に出ている)'],
+  ]);
 });
 
 test('表と Markdown: T2・T3・C3・C4 の節に観点の名前を出す', () => {

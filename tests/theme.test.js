@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runCli, serve } from './helpers.js';
 
 // テーマ (CSS 変数) を持つサイト (fixtures/theme/)。theme.css は同じオリジン、remote.css は別のオリジン (localhost) から読む。
-// root10.html はルートの文字サイズが 10px (62.5%) のページ
+// root10.html はルートの文字サイズが 10px (62.5%) のページ。tailwind.html は --text-base が無く、本文が <html> の既定の 16px のページ
 let server, run;
 const url = (name) => `${server.origin}/theme/${name}`;
 const pageOf = (name, width = 1366) => {
@@ -28,7 +28,7 @@ test(':root の --color-* と --text-* を、各ページ・幅の theme.colors 
   assert.match(accent, /^rgb\(\d+, \d+, \d+\)$/);
   for (const width of [1366, 390]) {
     const { theme } = pageOf('index.html', width);
-    assert.deepEqual(Object.keys(theme), ['colors', 'sizes', 'lengths', 'skipped']);
+    assert.deepEqual(Object.keys(theme), ['colors', 'sizes', 'lengths', 'rootFontSize', 'skipped']);
     assert.deepEqual(theme.colors, {
       '--color-ink': 'rgb(51, 51, 51)', // .dark の値ではない
       '--color-accent': accent,
@@ -54,6 +54,32 @@ test('rem・em は、そのページの <html> の文字サイズで px に直�
   for (const width of [1366, 390]) {
     assert.deepEqual(pageOf('root10.html', width).theme.sizes, { '--fs-body': '16px', '--fs-small': '12px' });
   }
+});
+
+test('<html> の文字サイズを theme.rootFontSize (px) に残し、T3 の目盛りに足す (ルートが 10px なら 10px の字は T3 に出ない)', () => {
+  for (const width of [1366, 390]) {
+    assert.equal(pageOf('index.html', width).theme.rootFontSize, 16);
+    const p = pageOf('root10.html', width);
+    assert.equal(p.theme.rootFontSize, 10);
+    // テーマの目盛りは 16px・12px だけで、10px の字 (.note) がある
+    assert.deepEqual(Object.values(p.theme.sizes), ['16px', '12px']);
+    assert.deepEqual(p.examples.fontSize['10px'].map((x) => x.selector), ['p.note']);
+  }
+  assert.deepEqual(of(run, 'T3').filter((f) => f.value === '10px'), []);
+});
+
+test('テーマに --text-base が無くても (Tailwind v4)、本文が <html> の既定の 16px なら T3 に出ない。目盛りに無いサイズは出る', async () => {
+  const r = await runCli([url('tailwind.html'), '--json']);
+  assert.equal(r.code, 2, r.stderr);
+  for (const width of [1366, 390]) {
+    const p = r.json.pages.find((x) => x.width === width);
+    assert.deepEqual(p.theme.sizes, { '--text-sm': '14px', '--text-2xl': '24px' });
+    assert.equal(p.theme.rootFontSize, 16);
+    assert.deepEqual(p.examples.fontSize['16px'].map((x) => x.selector), ['p']);
+  }
+  assert.deepEqual(of(r, 'T2'), []);
+  assert.deepEqual(of(r, 'F3'), []);
+  assert.deepEqual(of(r, 'T3').map((f) => [f.page, f.value]), [[null, '13px']]);
 });
 
 test('別オリジンで読めないスタイルシートがあっても止まらず、その URL が theme.skipped に入る (同じオリジンのシートは入らない)', () => {

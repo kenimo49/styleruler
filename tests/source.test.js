@@ -177,13 +177,19 @@ test('T5: rem は 16px として px と比べ、em は em どうしだけ、性�
   });
   const r = await analyzeSource(d);
   assert.deepEqual(r.findings.map((f) => [f.property, f.value, f.message]), [
-    ['color', '#9AA19B / #9AA19C', 'ΔE 0.6 の近い色 (3 未満)'],
+    ['color', '#9AA19B / #9AA19C', 'ΔE 0.5 の近い色 (3 未満)'], // ΔE 0.55 (小数1桁に切り捨てる)
     ['fontSize', '.75rem / 12px', '同じ値の別表記 (12px)'],
     // 13.6px (文字サイズ) と .85rem (角丸) は性質が違うので組にしない。.5em と 8px も組にしない
     ['spacing', '.5em / .52em', '差が 0.02em の近い値 (1em = 16px として 0.32px、0.5px 未満)'],
     ['radius', '.85rem / 13.6px', '同じ値の別表記 (13.6px)'],
   ]);
   assert.deepEqual(r.findings[1].examples, [{ file: 'a.css', line: 2, value: '.75rem' }, { file: 'a.css', line: 1, value: '12px' }]);
+});
+
+test('T5: ΔE は小数1桁に切り捨てて出す (2.98 は 3.0 でなく 2.9)', async () => {
+  // #4c4c4c (rgb(76, 76, 76)) と #535353 (rgb(83, 83, 83)) は ΔE 2.98
+  const r = await analyzeSource(tempDir({ 'a.css': '.a { color: #4c4c4c; background: #535353; }\n' }));
+  assert.deepEqual(r.findings.map((f) => [f.property, f.value, f.message]), [['color', '#4c4c4c / #535353', 'ΔE 2.9 の近い色 (3 未満)']]);
 });
 
 test('--min-token-ratio を下回る性質は T1 の指摘になり、終了コードは 2。数えるものが無い性質は判定しない', async () => {
