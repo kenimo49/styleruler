@@ -1,0 +1,67 @@
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+
+const root = new URL('../', import.meta.url);
+const pkg = JSON.parse(readFileSync(new URL('package.json', root)));
+const fixtures = new URL('fixtures/', import.meta.url);
+
+// package.json の bin を通して CLI を動かす
+export const CLI = fileURLToPath(new URL(pkg.bin.styleruler, root));
+
+export const fixture = (name) => fileURLToPath(new URL(name, fixtures));
+
+export function runCli(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      try {
+        resolve({ code, stdout, stderr, json: JSON.parse(stdout) });
+      } catch (e) {
+        reject(new Error(`stdout が JSON でない (exit ${code}): ${e.message}\n${stdout}\n${stderr}`));
+      }
+    });
+  });
+}
+
+const SITEMAPS = ['sitemap-index.xml', 'sitemap-0.xml', 'sitemap-1.xml'];
+const readFixture = (name) => readFileSync(new URL(name, fixtures), 'utf8');
+
+// sitemap の fixtures に書かれたページのパス
+export const SITEMAP_PATHS = [...new Set(SITEMAPS.slice(1)
+  .flatMap((name) => [...readFixture(name).matchAll(/\{\{origin\}\}([^<]*)<\/loc>/g)].map((m) => m[1])))];
+
+// 127.0.0.1 の空きポートで fixtures を配る。sitemap の {{origin}} は locOrigin (既定はこのサーバ) に置き換える。
+// sitemap に書かれたページには basic.html を返し、それ以外は 404
+export async function serve({ locOrigin } = {}) {
+  let origin;
+  const server = createServer((req, res) => {
+    const { pathname } = new URL(req.url, origin);
+    const name = pathname.slice(1);
+    if (SITEMAPS.includes(name)) {
+      res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' });
+      res.end(readFixture(name).replaceAll('{{origin}}', locOrigin ?? origin));
+    } else if (SITEMAP_PATHS.includes(pathname)) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(readFixture('basic.html'));
+    } else {
+      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html lang="ja"><body><p>見つかりません</p></body></html>');
+    }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  return {
+    origin,
+    close: () => new Promise((r) => {
+      server.closeAllConnections();
+      server.close(r);
+    }),
+  };
+}

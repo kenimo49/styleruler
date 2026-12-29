@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見えない文字</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  .box0 { width: 0; height: 0; overflow: hidden; }
+</style>
+</head>
+<body>
+  <!-- 要素ごとに文字サイズを変えて、例の hidden を見分ける -->
+  <p id="shown" style="font-size:16px">見える</p>
+  <p id="vis" style="font-size:15px; visibility:hidden">見えない</p>
+  <div style="visibility:hidden"><p id="back" style="font-size:21px; visibility:visible">戻した</p></div>
+  <div class="box0"><p id="clip" style="font-size:14px">ゼロの箱</p></div>
+  <p id="zero" style="font-size:13px; height:0; overflow:hidden">高さゼロ</p>
+  <details><summary id="summary" style="font-size:12px">要約</summary><p id="closed" style="font-size:11px">閉じた中身</p></details>
+  <details open><summary style="font-size:12px">開く</summary><p id="opened" style="font-size:18px">開いた中身</p></details>
+  <div id="contents" style="display:contents; font-size:19px">箱なし</div>
+  <input id="filled" style="font-size:20px" placeholder="値あり" value="入力済み">
+</body>
+</html>

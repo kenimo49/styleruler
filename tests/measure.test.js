@@ -1,0 +1,141 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+import { fixture, runCli } from './helpers.js';
+
+const PROPS = ['fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'combo'];
+const FILES = ['basic.html', 'hidden.html', 'colors.html', 'lazy.html'];
+
+let run;
+const pageOf = (name, width = 1366) => {
+  const url = pathToFileURL(fixture(name)).href;
+  const p = run.json.pages.find((x) => x.url === url && x.width === width);
+  assert.ok(p, `${name} (${width}) が pages に無い`);
+  return p;
+};
+
+before(async () => {
+  // --widths を付けない (既定の 1366 と 390)。--delay を長くしても file:// は待たない
+  run = await runCli([...FILES.map(fixture), '--delay', '600000', '--json']);
+}, { timeout: 60_000 });
+
+test('--json で version・generatedAt・widths・pages・errors の形を出し、終了コードは 0', () => {
+  assert.equal(run.code, 0, run.stderr);
+  const r = run.json;
+  assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors']);
+  assert.equal(r.version, 1);
+  assert.match(r.generatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.deepEqual(r.widths, [1366, 390]);
+  assert.deepEqual(r.errors, []);
+  for (const p of r.pages) {
+    assert.deepEqual(Object.keys(p), ['url', 'width', 'status', 'totalChars', 'hiddenChars', 'stats', 'hiddenStats', 'examples']);
+    assert.equal(p.status, 200);
+    for (const key of ['stats', 'hiddenStats', 'examples']) assert.deepEqual(Object.keys(p[key]), PROPS);
+  }
+});
+
+test('--widths を指定しないと、1つのページが width 1366 と 390 の2件出る', () => {
+  const url = pathToFileURL(fixture('basic.html')).href;
+  assert.deepEqual(run.json.pages.filter((p) => p.url === url).map((p) => p.width), [1366, 390]);
+  assert.equal(run.json.pages.length, FILES.length * 2);
+  // 幅ごとに別の context で開いている (390px では media query で 20px になる)
+  assert.equal(pageOf('basic.html', 1366).stats.fontSize['18px'], 5);
+  assert.equal(pageOf('basic.html', 390).stats.fontSize['20px'], 5);
+});
+
+test('本文 17px・<small> の 11.2px・10px の札が文字数つきで出る', () => {
+  for (const width of [1366, 390]) {
+    const { stats } = pageOf('basic.html', width);
+    assert.equal(stats.fontSize['17px'], 16);
+    assert.equal(stats.fontSize['11.2px'], 17);
+    assert.equal(stats.fontSize['10px'], 5);
+  }
+  const p = pageOf('basic.html');
+  assert.deepEqual(p.examples.fontSize['10px'], [
+    { selector: 'span.badge', text: '根拠：計測', hidden: false, placeholder: false },
+  ]);
+  assert.equal(p.stats.fontFamily['Noto Sans JP'], 50);
+  assert.equal(p.stats.fontWeight['700'], 5);
+  assert.equal(p.stats.lineHeight['1.75'], 50);
+  assert.equal(p.stats.letterSpacing.normal, 58);
+  assert.equal(p.stats.color['rgb(51, 51, 51)'], 45);
+  assert.equal(p.stats.combo['17px/400/Noto Sans JP'], 16);
+  assert.equal(p.stats.combo['10px/700/Noto Sans JP'], 5);
+});
+
+test('script・style・noscript・template・svg・<head> の中は数えない', () => {
+  const p = pageOf('basic.html');
+  assert.equal(p.totalChars, 16 + 17 + 5 + 7 + 8 + 5);
+  const texts = PROPS.flatMap((prop) => Object.values(p.examples[prop]).flat().map((x) => x.text));
+  for (const t of ['スクリプト', 'スタイル', 'テンプレート', '図の', '基本の値']) {
+    assert.ok(!texts.some((x) => x.includes(t)), t);
+  }
+});
+
+test('display:none の中の 9px の文字が数えられ、例は hidden: true', () => {
+  const p = pageOf('basic.html');
+  assert.equal(p.stats.fontSize['9px'], 7);
+  assert.equal(p.hiddenStats.fontSize['9px'], 7);
+  assert.equal(p.hiddenChars, 7);
+  assert.deepEqual(p.examples.fontSize['9px'], [
+    { selector: '#menu', text: '隠れたメニュー', hidden: true, placeholder: false },
+  ]);
+  // 見えない文字だけを数えた hiddenStats には、見える文字の値は出ない
+  assert.equal(p.hiddenStats.fontSize['17px'], undefined);
+});
+
+test('textarea の placeholder の文字が数えられ、例は placeholder: true', () => {
+  const p = pageOf('basic.html');
+  assert.equal(p.stats.fontSize['13px'], 8);
+  assert.equal(p.stats.color['rgb(154, 161, 155)'], 5 + 8);
+  assert.deepEqual(p.examples.fontSize['13px'], [
+    { selector: '#memo', text: 'ここにメモを書く', hidden: false, placeholder: true },
+  ]);
+});
+
+test('visibility:hidden・大きさ0・閉じた details の中は hidden、summary・開いた details・display:contents は見える', () => {
+  const p = pageOf('hidden.html');
+  const hiddenOf = (size) => p.examples.fontSize[size].map((x) => [x.selector, x.hidden]);
+  assert.deepEqual(hiddenOf('16px'), [['#shown', false]]);
+  assert.deepEqual(hiddenOf('15px'), [['#vis', true]]);
+  assert.deepEqual(hiddenOf('21px'), [['#back', false]]);
+  assert.deepEqual(hiddenOf('14px'), [['#clip', true]]);
+  assert.deepEqual(hiddenOf('13px'), [['#zero', true]]);
+  assert.deepEqual(hiddenOf('12px'), [['#summary', false], ['summary', false]]);
+  assert.deepEqual(hiddenOf('11px'), [['#closed', true]]);
+  assert.deepEqual(hiddenOf('18px'), [['#opened', false]]);
+  assert.deepEqual(hiddenOf('19px'), [['#contents', false]]);
+  // 値が入っている input の placeholder は出ないので hidden
+  assert.deepEqual(p.examples.fontSize['20px'], [
+    { selector: '#filled', text: '値あり', hidden: true, placeholder: true },
+  ]);
+  assert.equal(p.totalChars, 38);
+  assert.equal(p.hiddenChars, 4 + 4 + 4 + 5 + 3);
+  assert.deepEqual(p.hiddenStats.fontSize, { '15px': 4, '14px': 4, '13px': 4, '11px': 5, '20px': 3 });
+});
+
+test('色は 8bit の rgb()/rgba() にそろえる (oklch・oklab・display-p3)', () => {
+  assert.deepEqual(pageOf('colors.html').stats.color, {
+    'rgb(51, 102, 153)': 3,
+    'rgb(106, 114, 130)': 2,
+    'rgba(0, 0, 0, 0.6)': 3,
+    'rgb(255, 0, 0)': 3,
+  });
+});
+
+test('最下部までスクロールしてから測るので、遅延描画の文字も数える', () => {
+  assert.equal(pageOf('lazy.html').stats.fontSize['15px'], 7);
+});
+
+test('読み込めない URL は errors に入り、他のページの結果は出て、終了コードは 1', async () => {
+  const missing = fixture('missing.html');
+  const r = await runCli([fixture('basic.html'), missing, '--json']);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.pages.map((p) => p.width), [1366, 390]);
+  assert.ok(r.json.pages.every((p) => p.url === pathToFileURL(fixture('basic.html')).href));
+  assert.deepEqual(r.json.errors.map((e) => [e.url, e.width]), [
+    [pathToFileURL(missing).href, 1366],
+    [pathToFileURL(missing).href, 390],
+  ]);
+  for (const e of r.json.errors) assert.match(e.message, /ERR_FILE_NOT_FOUND/);
+});

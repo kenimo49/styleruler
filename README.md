@@ -10,6 +10,14 @@ AI っぽいかどうかは見ません。見るのは、そのサイトが自�
 
 状態: 開発中 (段1)。設計は [docs/DESIGN.md](docs/DESIGN.md)。
 
+## 使い方 (開発中)
+
+```
+styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--delay 3000] --json
+```
+
+今はページごとの集計 (文字サイズ・書体・太さ・行間・字間・色・その組み合わせを文字数で数えたもの) を JSON で出すところまでです。
+
 ## License
 
 MIT
