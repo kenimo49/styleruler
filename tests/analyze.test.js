@@ -449,3 +449,94 @@ test('表と Markdown: 見える指摘の行に見えない文字だけの指摘
   const hidden = formatMarkdown(report([page({ url: A, texts: [{}, menu(true)] }), page({ url: B, texts: [{}, menu(true)] })]));
   assert.ok(hidden.slice(hidden.indexOf('## 見えない文字だけの指摘')).includes(`| 2 ページ・幅: ${A}・${B} | 1366 | 11px |`), hidden);
 });
+
+// テーマ (src/page/theme.js の形) を持つページ
+const themed = (theme, opts) => ({ ...page(opts), theme: { colors: {}, sizes: {}, lengths: {}, skipped: [], ...theme } });
+
+test('T2・T3・C3: theme の無いページ (段1 の計測結果) だけなら出さず、F3 は Tailwind の段のまま', () => {
+  const r = run([page({ texts: sizes(16, 17) })]);
+  assert.deepEqual(['T2', 'T3', 'C3'].flatMap((id) => of(r, id)), []);
+  assert.deepEqual(of(r, 'F3').map((f) => f.value), ['17px']);
+});
+
+test('T2: テーマに色・文字サイズが無ければサイト全体で1件ずつ。テーマを読んだページが status 400 以上だけなら出さない', () => {
+  const r = run([themed({ sizes: { '--text-base': '16px' } }), themed({}, { url: B })]);
+  assert.deepEqual(of(r, 'T2').map((f) => [f.page, f.width, f.value, f.message, f.examples]), [
+    [null, null, 'colors', 'テーマに色の定義が無いので、揃えようがない', []],
+  ]);
+  assert.deepEqual(of(run([themed({}, { status: 404 })]), 'T2'), []);
+  assert.deepEqual(of(run([themed({}), themed({}, { url: B, status: 404 })]), 'T2').map((f) => f.value), ['colors', 'sizes']);
+  // 色も文字サイズも無ければ F3 のまま、C3 は出さない
+  const none = run([themed({}, { texts: [{ fontSize: '17px', color: 'rgb(1, 2, 3)' }] })]);
+  assert.deepEqual([of(none, 'F3').map((f) => f.value), of(none, 'T3'), of(none, 'C3')], [['17px'], [], []]);
+});
+
+test('T3・C3: ページ (幅) ごとに、そのページのテーマ (無ければサイト全体のテーマ) と比べる。scale を渡せば F3', () => {
+  const ink = 'rgb(51, 51, 51)', red = 'rgb(255, 0, 0)';
+  const input = [
+    themed({ sizes: { '--text-base': '16px' }, colors: { '--ink': ink } }, { texts: [{}, { fontSize: '20px', color: red }] }),
+    themed({ sizes: { '--text-base': '16px', '--text-title': '20px' }, colors: { '--ink': ink, '--red': red } },
+      { width: 390, texts: [{ fontSize: '20px', color: red }] }),
+    // テーマを読めなかったページはサイト全体のテーマ (16px・20px、2色) と比べる
+    themed({}, { url: B, texts: [{ fontSize: '20px', color: red }, { fontSize: '13px', hidden: true }] }),
+  ];
+  const r = run(input);
+  assert.deepEqual(of(r, 'F3'), []);
+  assert.deepEqual(of(r, 'T3').map((f) => [f.value, f.message, f.hiddenOnly, f.examples.map((x) => [x.page, x.width])]), [
+    ['13px', 'テーマの目盛りに無いサイズ (1 ページ・幅に出ている)', true, [[B, 1366]]],
+    ['20px', 'テーマの目盛りに無いサイズ (1 ページ・幅に出ている)', false, [[A, 1366]]],
+  ]);
+  assert.deepEqual(of(r, 'C3').map((f) => [f.value, f.message, f.examples.map((x) => [x.page, x.width])]), [
+    [red, 'テーマの色に無い文字色 (1 ページ・幅に出ている)', [[A, 1366]]],
+  ]);
+  assert.deepEqual(of(run(input, { scale: [16] }), 'F3').map((f) => f.value), ['13px', '20px']);
+  assert.deepEqual(of(run(input, { scale: [16] }), 'T3'), []);
+});
+
+// 文字色 × 背景色の組 (src/page/measure.js の stats.colorPair) を足したページ。pairs は [組, 字数, 見えない字か]
+const paired = (pairs, opts) => {
+  const p = page(opts);
+  for (const key of ['stats', 'hiddenStats', 'examples']) p[key].colorPair = {};
+  for (const [pair, chars, hidden = false] of pairs) {
+    p.stats.colorPair[pair] = chars;
+    if (hidden) p.hiddenStats.colorPair[pair] = chars;
+    p.examples.colorPair[pair] = [{ selector: 'p.date', text: 'テキスト', hidden, placeholder: false }];
+  }
+  return p;
+};
+
+test('C4: 組ごとに WCAG の比を出し、4.5 未満 (大きい字は 3 未満) の組を比の低い順に、ページが複数でも1件で出す', () => {
+  const dim = 'rgb(154, 161, 155) on rgb(242, 241, 234)';
+  const r = run([
+    paired([
+      [dim, 20],
+      ['rgb(118, 118, 118) on rgb(255, 255, 255)', 5], // 4.54:1
+      ['rgb(148, 148, 148) on rgb(255, 255, 255) (large)', 10], // 3.03:1 の大きい字
+      ['rgb(170, 170, 170) on rgb(255, 255, 255) (large)', 4], // 2.32:1 の大きい字
+      ['rgb(200, 200, 200) on rgb(255, 255, 255)', 3, true],
+      ['rgb(255, 255, 255) on (unknown)', 7],
+    ]),
+    paired([[dim, 6], ['rgb(255, 255, 255) on (unknown)', 2]], { url: B }),
+  ]);
+  assert.deepEqual(of(r, 'C4').map((f) => [f.page, f.value, f.message, f.hiddenOnly]), [
+    [null, 'rgb(200, 200, 200) on rgb(255, 255, 255)', 'コントラスト 1.67:1 (4.5:1 未満、1 ページ・幅に出ている)', true],
+    [null, 'rgb(170, 170, 170) on rgb(255, 255, 255)', 'コントラスト 2.32:1 (大きい字で 3:1 未満、1 ページ・幅に出ている)', false],
+    [null, dim, 'コントラスト 2.33:1 (4.5:1 未満、2 ページ・幅に出ている)', false],
+  ]);
+  assert.deepEqual(of(r, 'C4')[2].examples.map((x) => [x.page, x.value]), [[A, dim], [B, dim]]);
+  assert.equal(r.summary.c4Skipped, 9);
+  assert.equal(run([page()]).summary.c4Skipped, 0);
+});
+
+test('表と Markdown: T2・T3・C3・C4 の節に観点の名前を出す', () => {
+  const pages = [
+    themed({ sizes: { '--text-base': '16px' }, colors: { '--ink': 'rgb(51, 51, 51)' } }, { texts: [{}, { fontSize: '17px', color: 'rgb(1, 2, 3)' }] }),
+    { ...paired([['rgb(154, 161, 155) on rgb(242, 241, 234)', 5]], { url: B }), theme: { colors: {}, sizes: {}, lengths: {}, skipped: [] } },
+  ];
+  const md = formatMarkdown(report(pages));
+  for (const heading of ['### T3 テーマ外のサイズ (1 件)', '### C3 テーマ外の色 (1 件)', '### C4 コントラスト (1 件)']) {
+    assert.ok(md.includes(heading), md);
+  }
+  assert.ok(formatTable(report([themed({})])).includes('-- T2 テーマに無い性質 (2 件) --'));
+  assert.doesNotMatch(md, /undefined/);
+});

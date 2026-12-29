@@ -17,7 +17,7 @@ before(async () => {
 test('--json は計測結果に summary・findings・groups を足し、指摘は id・page・width・value・hiddenOnly・examples を持つ', () => {
   const r = kusamitori.json;
   assert.deepEqual(Object.keys(r), ['version', 'generatedAt', 'widths', 'pages', 'errors', 'summary', 'findings', 'groups']);
-  assert.deepEqual(Object.keys(r.summary), ['fontSizes', 'fontFamilies', 'combos', 'lineHeights', 'colors', 'pageMax']);
+  assert.deepEqual(Object.keys(r.summary), ['fontSizes', 'fontFamilies', 'combos', 'lineHeights', 'colors', 'pageMax', 'c4Skipped']);
   assert.ok(r.findings.length > 0);
   for (const f of r.findings) {
     for (const key of ['id', 'page', 'width', 'value', 'hiddenOnly', 'examples']) assert.ok(key in f, `${f.id} に ${key} が無い`);
@@ -80,7 +80,7 @@ test('kusamitori を再現したサイト: 表 (既定) と --markdown は group
   assert.match(f7[0], /1366・390 +11\.2px +12px 未満の文字が 17 字 \(全字数の 12\.1%〜30\.9%\)/);
   assert.ok(f7[1].startsWith(`2 ページ・幅: ${article} `), f7[1]);
   assert.equal(sectionRows(table.stdout, '-- P1 浮いているページ (1 件) --', 3).length, 1, table.stdout);
-  assert.match(table.stdout, /^== 指摘 \(10 件\) ==$/m);
+  assert.match(table.stdout, /^== 指摘 \(13 件\) ==$/m);
 
   // Markdown: 見出し・空行・列名・区切りの次がデータの行
   const mdF7 = sectionRows(md.stdout, '### F7 小さすぎる字 (2 件)', 4);
@@ -96,6 +96,32 @@ test('kusamitori を再現したサイト: 表 (既定) と --markdown は group
 test('kusamitori を再現したサイト: 行間がサイト全体で 12 種類、14px の行間が 3 種類 (J1)', () => {
   assert.equal(kusamitori.json.summary.lineHeights, 12);
   assert.deepEqual(of(kusamitori, 'J1').map((f) => f.value), ['14px: 1.43 / 1.50 / 1.70']);
+});
+
+test('kusamitori を再現したサイト: テーマ (CSS 変数) が無いので T2 が色・文字サイズで1件ずつ出て、F3 (Tailwind の段) は今までどおり', () => {
+  assert.deepEqual(of(kusamitori, 'T2').map((f) => [f.page, f.width, f.value, f.message, f.hiddenOnly]), [
+    [null, null, 'colors', 'テーマに色の定義が無いので、揃えようがない', false],
+    [null, null, 'sizes', 'テーマに文字サイズの定義が無いので、揃えようがない', false],
+  ]);
+  assert.deepEqual(of(kusamitori, 'F3').map((f) => f.value), ['10px', '11.2px', '17px', '22px', '28px', '34px']);
+  assert.deepEqual(of(kusamitori, 'T3'), []);
+  assert.deepEqual(of(kusamitori, 'C3'), []);
+  for (const p of kusamitori.json.pages) assert.deepEqual([p.theme.colors, p.theme.sizes], [{}, {}]);
+});
+
+test('kusamitori を再現したサイト: #9aa19b の字が #f2f1ea の地の上にある組を、要素・ページが複数でも C4 の1件で出す (e)', () => {
+  const pair = 'rgb(154, 161, 155) on rgb(242, 241, 234)';
+  const [index, , article] = KUSAMITORI.map((f) => pathToFileURL(f).href);
+  assert.deepEqual(of(kusamitori, 'C4').map((f) => [f.page, f.width, f.value, f.hiddenOnly]), [[null, null, pair, false]]);
+  const [c4] = of(kusamitori, 'C4');
+  assert.match(c4.message, /^コントラスト 2\.33:1 \(4\.5:1 未満、4 ページ・幅に出ている\)$/);
+  // 日付の札は一覧に2つ、記事に1つ
+  assert.equal(kusamitori.json.pages.find((p) => p.url === index).examples.colorPair[pair].length, 2);
+  assert.deepEqual(c4.examples.map((x) => [x.page, x.width, x.selector]), [
+    [index, 1366, 'p.date'], [article, 1366, 'p.date'], [index, 390, 'p.date'], [article, 390, 'p.date'],
+  ]);
+  assert.equal(kusamitori.json.groups.filter((g) => g.id === 'C4').length, 1);
+  assert.equal(kusamitori.json.summary.c4Skipped, 0);
 });
 
 test('日本語の本文の要素 (selector・fontSize・lineHeight・contentWidth・chars・jaRatio) と、サイズ/行間の組を測る', () => {

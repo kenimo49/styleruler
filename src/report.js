@@ -4,9 +4,10 @@
 import { partsOf } from './analyze.js';
 
 const TITLES = {
+  T2: 'テーマに無い性質', T3: 'テーマ外のサイズ',
   F1: 'サイズの種類', F2: 'ほぼ同じサイズ', F3: '目盛り外のサイズ', F4: '書体の種類',
   F6: '組み合わせ (サイズ/太さ/書体)', F7: '小さすぎる字', J1: '行間の種類', J2: '本文の行間', J3: '1行の字数',
-  C1: '文字色の種類', C2: 'ほぼ同じ色', P1: '浮いているページ',
+  C1: '文字色の種類', C2: 'ほぼ同じ色', C3: 'テーマ外の色', C4: 'コントラスト', P1: '浮いているページ',
 };
 const SUMMARY_ROWS = [['F1', 'fontSizes'], ['F4', 'fontFamilies'], ['F6', 'combos'], ['J1', 'lineHeights'], ['C1', 'colors']];
 // 基準と比べる値 (baseline.js の VALUE_PROPS)
@@ -114,9 +115,10 @@ function blocks(result) {
 const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|[\u{20000}-\u{3fffd}]/u;
 const widthOf = (s) => [...s].reduce((w, c) => w + (WIDE.test(c) ? 2 : 1), 0);
 
-export function formatTable(result) {
+// 見出し・表・文の並び (blocks) を端末の表にする
+export function renderTable(list) {
   const lines = [];
-  for (const b of blocks(result)) {
+  for (const b of list) {
     if (b.heading) {
       lines.push('', b.level === 1 ? `== ${b.heading} ==` : `-- ${b.heading} --`);
     } else if (b.text) {
@@ -133,9 +135,9 @@ export function formatTable(result) {
 
 const cell = (v) => String(v).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-export function formatMarkdown(result) {
+export function renderMarkdown(list) {
   const lines = [];
-  for (const b of blocks(result)) {
+  for (const b of list) {
     if (b.heading) {
       if (lines.length && lines.at(-1) !== '') lines.push('');
       lines.push(`${b.level === 1 ? '##' : '###'} ${b.heading}`, '');
@@ -148,3 +150,6 @@ export function formatMarkdown(result) {
   }
   return lines.join('\n') + '\n';
 }
+
+export const formatTable = (result) => renderTable(blocks(result));
+export const formatMarkdown = (result) => renderMarkdown(blocks(result));
