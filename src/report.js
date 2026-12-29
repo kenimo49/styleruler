@@ -67,11 +67,14 @@ const findingTables = (groups) => {
 
 const valueRows = (values) => Object.entries(values).flatMap(([prop, vs]) => vs.map((v) => [VALUE_TITLES[prop], v]));
 
-// 基準との比較: 増えた値 → 新しい指摘 → 減った値 → 増えたページ → 消えたページ (無いものは出さない)
-function baselineBlocks({ file, added, removed, newGroups, pagesAdded, pagesRemoved }) {
+// 基準との比較: (比べなかった観点 →) 増えた値 → 新しい指摘 → 減った値 → 増えたページ → 消えたページ (無いものは出さない)
+function baselineBlocks({ file, added, removed, newGroups, skippedChecks, pagesAdded, pagesRemoved }) {
   const [addedRows, removedRows] = [valueRows(added), valueRows(removed)];
   const pageTable = (list) => ({ header: ['URL', '幅'], rows: list.map((p) => [p.url, p.width]) });
   const out = [{ heading: `基準との比較 (${file})`, level: 1 }];
+  if (skippedChecks) {
+    out.push({ text: `基準にテーマの情報が無いので、${skippedChecks.join('・')} は比べていません。基準を今の版で取り直してください` });
+  }
   if (!addedRows.length && !newGroups.length) out.push({ text: '基準に無かった値・指摘はありません' });
   if (addedRows.length) out.push({ heading: `増えた値 (${addedRows.length} 件)`, level: 2 }, { header: ['観点', '値'], rows: addedRows });
   if (newGroups.length) {
@@ -142,6 +145,8 @@ export function renderMarkdown(list) {
       if (lines.length && lines.at(-1) !== '') lines.push('');
       lines.push(`${b.level === 1 ? '##' : '###'} ${b.heading}`, '');
     } else if (b.text) {
+      // 文が続くときも、1つの段落にならないよう空行で分ける
+      if (lines.length && lines.at(-1) !== '') lines.push('');
       lines.push(b.text);
     } else {
       const row = (r) => `| ${r.map(cell).join(' | ')} |`;
