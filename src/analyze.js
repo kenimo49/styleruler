@@ -9,14 +9,14 @@
 export const DEFAULT_SCALE = [12, 14, 16, 18, 20, 24, 30, 36, 48, 60, 72, 96, 128];
 
 const MAX_SIZES_PER_PAGE = 8; // F1
-const NEAR_SIZE_PX = 0.5; // F2
+export const NEAR_SIZE_PX = 0.5; // F2 (T5 も同じ)
 const MAX_FAMILIES = 3; // F4
 const SMALL_PX = 12; // F7
 const BODY_MIN_CHARS = 30; // 日本語の本文 (src/page/measure.js と同じ基準)
 const BODY_MIN_JA = 0.5;
 const BODY_LINE_HEIGHT = [1.5, 2.0]; // J2
 const MAX_LINE_CHARS = 40; // J3
-const NEAR_COLOR_DE = 3; // C2
+export const NEAR_COLOR_DE = 3; // C2 (T5 も同じ)
 const MIN_CONTRAST = 4.5; // C4
 const MIN_CONTRAST_LARGE = 3; // C4 の大きい字 (24px 以上か 18.66px 以上の太字。src/page/measure.js で分ける)
 const FLOAT_RATIO = 1.5; // P1
@@ -151,7 +151,7 @@ const linear = (c) => {
 };
 
 // sRGB → CIE Lab (D65)
-const toLab = ({ r, g, b }) => {
+export const toLab = ({ r, g, b }) => {
   const [R, G, B] = [linear(r), linear(g), linear(b)];
   const f = (t) => (t > (6 / 29) ** 3 ? Math.cbrt(t) : t / (3 * (6 / 29) ** 2) + 4 / 29);
   const x = f((0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047);
@@ -161,7 +161,7 @@ const toLab = ({ r, g, b }) => {
 };
 
 // CIE76
-const deltaE = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+export const deltaE = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 
 // WCAG 2 のコントラスト比
 const luminance = ({ r, g, b }) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);

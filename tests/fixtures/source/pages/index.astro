@@ -1,0 +1,19 @@
+---
+const hit = true;
+---
+<html lang="ja">
+  <body class="bg-paper text-ink">
+    <h1 class="text-lead font-bold">見出し</h1>
+    <p class="mt-4 text-sm leading-relaxed">本文</p>
+    <p class="text-[1.0625rem] text-[var(--x)] p-[3px]">本文</p>
+    <span class={hit ? 'rounded-[1px] bg-acc' : 'rounded-sm bg-[#fff]'}>札</span>
+    <a class="hover:text-acc text-left underline">リンク</a>
+  </body>
+</html>
+
+<style>
+  .lead {
+    font-size: 0.85rem;
+    margin-top: .76rem;
+  }
+</style>

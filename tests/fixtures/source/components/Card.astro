@@ -1,0 +1,19 @@
+---
+const { tone = 'acc' } = Astro.props;
+---
+<div class:list={['rounded-[6px] border border-line', tone === 'acc' && 'text-[13px]']}>
+  <p class={`px-[10px] ${tone ? 'py-[6px]' : 'py-2'}`}>中身</p>
+</div>
+
+<style>
+  div {
+    color: #333;
+    background: white;
+    border-color: #e5e5e5;
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 20px 24px;
+    gap: 8px;
+    border-radius: 6px;
+  }
+</style>

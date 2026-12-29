@@ -4,10 +4,13 @@ import { analyze } from './analyze.js';
 import { formatMarkdown, formatTable } from './report.js';
 import { measurePages } from './run.js';
 import { readSitemap, selectPages } from './sitemap.js';
+import { analyzeSource } from './source.js';
+import { formatSourceMarkdown, formatSourceTable } from './source-report.js';
 import { toPageUrl } from './url.js';
 
 const USAGE = 'usage: styleruler <url|file>... [--sitemap <url>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>]'
-  + ' [--delay 3000] [--scale 12,14,16,...] [--json | --markdown]';
+  + ' [--delay 3000] [--scale 12,14,16,...] [--json | --markdown]\n'
+  + '       styleruler src <dir> [--min-token-ratio <0〜1>] [--json | --markdown]';
 
 class UsageError extends Error {}
 
@@ -21,6 +24,13 @@ const integer = (name, value, min = 0) => {
 const positive = (name, value) => {
   if (!/^\d+(\.\d+)?$/.test(value) || !(Number(value) > 0)) {
     throw new UsageError(`--${name} は正の数 (px) のカンマ区切りで指定してください: ${value}`);
+  }
+  return Number(value);
+};
+
+const ratio = (name, value) => {
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(value) || Number(value) > 1) {
+    throw new UsageError(`--${name} は 0〜1 の数で指定してください: ${value}`);
   }
   return Number(value);
 };
@@ -63,7 +73,46 @@ function parse(argv) {
   };
 }
 
+// styleruler src <dir>: ソースを読んで数える (画面は開かない)
+function parseSource(argv) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        'min-token-ratio': { type: 'string' },
+        json: { type: 'boolean', default: false },
+        markdown: { type: 'boolean', default: false },
+      },
+    });
+  } catch (e) {
+    throw new UsageError(e.message);
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length !== 1) throw new UsageError('src にはディレクトリを1つ指定してください');
+  if (values.json && values.markdown) throw new UsageError('--json と --markdown は同時に指定できません');
+  const min = values['min-token-ratio'];
+  return {
+    dir: positionals[0],
+    minTokenRatio: min === undefined ? undefined : ratio('min-token-ratio', min),
+    json: values.json,
+    markdown: values.markdown,
+  };
+}
+
+async function mainSource(argv) {
+  const opts = parseSource(argv);
+  const result = await analyzeSource(opts.dir, { minTokenRatio: opts.minTokenRatio });
+  if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  else process.stdout.write(opts.markdown ? formatSourceMarkdown(result) : formatSourceTable(result));
+  // 読めないファイルがあれば 1、T5 か --min-token-ratio を下回る性質 (T1) があれば 2
+  if (result.errors.length) return 1;
+  return result.findings.length ? 2 : 0;
+}
+
 async function main(argv) {
+  if (argv[0] === 'src') return mainSource(argv.slice(1));
   const opts = parse(argv);
   const urls = [];
   const errors = [];
