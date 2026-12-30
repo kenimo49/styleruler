@@ -27,6 +27,9 @@ npx playwright install chromium
 styleruler <url|file|/path>... [--serve <dir>] [--sitemap <url|/path>] [--widths 1366,390] [--max-pages 30] [--group-depth <n>] [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--output <file>] [--json | --markdown]
 ```
 
+- `styleruler --version`: 版 (`package.json` の `version`) だけを1行で出し、終了コード 0 (ほかの引数があっても版だけ)
+- `styleruler -h` / `styleruler --help`: 使い方・例 3つ・終了コードの意味を出し、終了コード 0 (`styleruler src --help` も同じ)
+
 `--serve <dir>` を付けると、build したフォルダ `<dir>` を 127.0.0.1 の空いたポートで配り、測り終えたら止めます
 (file:// で開くと `/learn/` のようなリンクや CSS の絶対パスが壊れるので)。`/` で始まる引数 (`/`・`/learn/x/`) と `--sitemap /sitemap-index.xml` は
 そのサーバの URL になります (`--serve` が無いときの `/` で始まる引数は、今までどおりローカルのファイル)。sitemap の `<loc>` に本番のドメインが
