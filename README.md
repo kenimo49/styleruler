@@ -10,7 +10,7 @@ Count the style drift your pages actually render.
 
 AI っぽいかどうかは見ません。見るのは、そのサイトが自分の目盛りを守っているかと、ページ同士がそろっているかだけです。
 
-状態: 開発中 (段2)。設計は [docs/DESIGN.md](docs/DESIGN.md)。
+状態: v0.1.0 (開発中)。設計は [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 入れ方
 
@@ -20,6 +20,11 @@ Node 22 以上。npm には出していないので、GitHub から入れます�
 npm i -g github:kenimo49/styleruler
 npx playwright install chromium
 ```
+
+## 動く環境
+
+- Node 22 以上
+- 確かめたのは Linux (Ubuntu) だけです。macOS・Windows は未確認です
 
 ## 使い方 (開発中)
 
@@ -163,6 +168,32 @@ jobs:
 - 0 = 基準から増えた値も新しい指摘も無い → 通す (前からあるずれでは落ちない)
 - 2 = 増えた値か新しい指摘がある → 落とす (Markdown の「基準との比較」を見て直すか、わざとなら基準を更新する)
 - 1 = 測れなかったページがある (`--serve` で 404 のパスも)・基準のファイルが無い/読めない・基準と同じページが無い・`<dir>` が無い・`--output` を書けない → 落とす (build・パス・基準のファイルを直す)
+
+## 読むもの・書くもの
+
+- 読むのは、指定した URL・ファイル・sitemap と `--baseline` の JSON だけです (`--serve` と `styleruler src` は `<dir>` の下のファイル)
+- 書くのは `--output` のファイルだけです
+- `--serve` は 127.0.0.1 だけで配ります (ほかの機械からは開けません)
+- root は要りません
+- 環境変数は読みません
+- 測るページ (と sitemap) を開く以外に、外へは何も送りません (テレメトリはありません)
+
+## 速さ
+
+手元の Linux で、12 ページ × 2 幅が約 17 秒、46 ページ × 2 幅が約 70 秒でした (ページによって変わります)。
+
+## 消し方
+
+```
+npm rm -g styleruler
+```
+
+Playwright のブラウザは `~/.cache/ms-playwright` に入ります。ほかで Playwright を使っていなければ、このフォルダも消してかまいません。
+
+## 貢献
+
+不具合と提案は [issue](https://github.com/kenimo49/styleruler/issues) で受け付けます。外からの PR は受け付けていません (直すのは作者が行います)。
+手元でのテストの回し方は [CONTRIBUTING.md](CONTRIBUTING.md) に。脆弱性は issue でなく [SECURITY.md](SECURITY.md) の方法で知らせてください。
 
 ## License
 
