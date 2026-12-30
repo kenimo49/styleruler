@@ -133,10 +133,12 @@ jobs:
           path: styleruler-result.json
 ```
 
-- 基準の作り方: 最初は `--baseline` なしで測り (`styleruler --serve dist --sitemap /sitemap-index.xml --output styleruler-baseline.json`)、
+- 基準の作り方: 最初は `--baseline` なしで測り (`styleruler --serve dist --sitemap /sitemap-index.xml --max-pages 0 --output styleruler-baseline.json`)、
   できた `styleruler-baseline.json` を commit してから、CI に `--baseline styleruler-baseline.json` を入れます。
+  `--max-pages 0` は、CI の `--baseline` は sitemap のページを全部測るので、基準も全部のページで作るためです (既定の 30 で作ると、入らなかったページが CI で新しいページになり、前からあるずれで落ちます)。
   基準のファイルが無いと終了コード 1 です (自動では作りません)
-- 基準の更新: ずれを直した・わざと変えたときは、CI の成果物 (`styleruler-result`) の JSON で `styleruler-baseline.json` を置き換えて commit します
+- 基準の更新: ずれを直した・わざと変えたときは、CI の成果物 (`styleruler-result`) の JSON で `styleruler-baseline.json` を置き換えて commit します。
+  CI は `--baseline` 付きで全部のページを測っているので、成果物の JSON はそのまま基準に使えます
 - 記事を足したとき: 基準に無い新しいページも比べるので、新しい記事にだけある基準に無い 17px の本文や 1行 40 字超 (J3) で落ちます (sitemap のページは全部測ります)
 - 注意: 書体・ブラウザの版が違うと1行の字数などが変わるので、基準は CI と同じ環境で作ります (手元の Mac で作った基準を CI で使うと、
   書体の違いで新しい指摘が出ることがあります。最初の基準も CI の成果物の JSON から作るのが確実です)。
