@@ -1,0 +1,17 @@
+/* 基準と比べるときの、増えたページのずれ (tests/baseline.test.js)。base/ が基準のサイトで、added/ は base/ と同じページに
+   足すページ (new.html: 基準に無い 17px の本文、same.html: 基準と同じ値だけ、long.html: 1行 45 字の本文) を置いたもの。
+   テストは base/ のページに1つ足して測る。組み方は clean と同じ: サイズは Tailwind の段だけ、行間は 1 つ、色は離れた 3 色、
+   どのページも同じ組み合わせ。テーマ (CSS 変数) には、画面に出るサイズと色をそのまま置く。
+   本文の1行は 36 字 (576px ÷ 16px) で、wide.html だけ 60 字 (基準のページに 40 字超があるとき) */
+:root {
+  --text-sm: 14px; --text-base: 16px; --text-xl: 20px; --text-2xl: 24px; --text-3xl: 30px; --text-4xl: 36px;
+  --color-ink: #1f2937; --color-link: #2563eb; --color-muted: #6b7280;
+}
+body { margin: 0; color: #1f2937; font-family: "Noto Sans JP", sans-serif; font-size: 16px; line-height: 1.75; }
+header, main, footer { max-width: 576px; margin: 0 auto; padding: 0 16px; }
+a { color: #2563eb; }
+.logo { font-size: 20px; font-weight: 700; }
+nav a, footer p { font-size: 14px; color: #6b7280; }
+h1 { font-size: 36px; }
+h2 { font-size: 24px; }
+@media (max-width: 600px) { h1 { font-size: 30px; } }

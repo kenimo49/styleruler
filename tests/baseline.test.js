@@ -1,7 +1,7 @@
 // --baseline: 前に保存した --json の結果 (基準) と比べ、増えた値・新しい指摘・増えたページ・消えたページを出す
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,8 +17,11 @@ const SKIPPED = ['T2', 'T3', 'C3', 'C4'];
 const SKIPPED_LINE = '基準にテーマの情報が無いので、T2・T3・C3・C4 は比べていません。基準を今の版で取り直してください';
 const ROLE_SKIPPED_LINE = '基準に役割 (見出し・本文) ごとの行間の情報が無いので、J1 は比べていません。基準を今の版で取り直してください';
 
-let dir, baseFile, legacyFile;
+let dir, baseFile, legacyFile, blogFile, wideFile;
 const site = (name, files = PAGES) => files.map((f) => join(dir, name, f));
+// 基準のサイト (fixtures/blog/base/) と、それにページを1つ足したサイト (fixtures/blog/added/ の同じページ + 足したページ)
+const BLOG = ['index.html', 'post.html'];
+const blog = (name, files) => files.map((f) => fixture(`blog/${name}/${f}`));
 // (URL, 幅) の並び。計測結果の pages と同じ、幅ごとにページの順
 const pagesOf = (paths) => WIDTHS.flatMap((width) => paths.map((p) => ({ url: pathToFileURL(p).href, width })));
 const compare = (inputs, opts) => runCli([...inputs, '--baseline', baseFile, '--json'], opts);
@@ -71,6 +74,14 @@ before(async () => {
   baseFile = join(dir, 'base.json');
   writeFileSync(baseFile, base.stdout);
   legacyFile = writeLegacy('legacy.json', base.json);
+  // blog の基準は、ずれの無いトップ・記事と、それに1行 60 字の記事 (J3) を足したもの
+  blogFile = join(dir, 'blog.json');
+  wideFile = join(dir, 'blog-wide.json');
+  const blogs = await Promise.all([
+    runCli([...blog('base', BLOG), '--output', blogFile, '--json']),
+    runCli([...blog('base', [...BLOG, 'wide.html']), '--output', wideFile, '--json']),
+  ]);
+  assert.deepEqual(blogs.map((r) => r.json.groups.map((g) => [g.id, g.value])), [[], [['J3', 60]]]);
 }, { timeout: 60_000 });
 
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -114,17 +125,16 @@ test('基準にあった値が無くなると removed に入り、それだけ�
   assert.ok(r.json.groups.some((g) => g.id === 'F3' && g.value === '17px'));
 });
 
-test('ページの集合が違うと pagesAdded・pagesRemoved に出し、値と指摘は両方にあるページだけで比べる', async () => {
+test('ページの集合が違うと pagesAdded・pagesRemoved に出し、値と指摘は両方にあるページと増えたページで比べる (消えたページは比べない)', async () => {
   const r = await compare(site('moved', ['index.html', 'learn.html', 'new.html']));
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.code, 2, r.stderr);
   const { baseline } = r.json;
   assert.deepEqual(baseline.pagesAdded, pagesOf([join(dir, 'moved/new.html')]));
   assert.deepEqual(baseline.pagesRemoved, pagesOf(site('main', ['article.html'])));
-  // 足したページだけの 15px も、消えた記事だけにあった 17px・10px なども比べない
-  assert.ok(r.json.groups.some((g) => g.id === 'F3' && g.value === '15px'));
-  assert.deepEqual(baseline.added, NOTHING);
+  // 足したページだけの 15px は増えた値・新しい指摘に入る。消えた記事だけにあった 17px・10px などは比べない
+  assert.deepEqual(baseline.added, { ...NOTHING, fontSize: ['15px'], combo: ['15px/400/Noto Sans JP'], sizeLineHeight: ['15px/1.80'] });
   assert.deepEqual(baseline.removed, NOTHING);
-  assert.deepEqual(baseline.newGroups, []);
+  assert.deepEqual(baseline.newGroups.map((g) => [g.id, g.value]), [['F3', '15px']]);
 });
 
 test('http(s) は origin を除いた path+search で突き合わせ、status 400 以上のページは無いページとして扱う', async () => {
@@ -144,7 +154,7 @@ test('http(s) は origin を除いた path+search で突き合わせ、status 40
     const { baseline } = r.json;
     assert.deepEqual(baseline.pagesAdded, [{ url: `${b.origin}/learn/a/`, width: 1366 }]);
     assert.deepEqual(baseline.pagesRemoved, [{ url: `${a.origin}/gone/`, width: 1366 }]);
-    // 比べるのは両方にある /learn/ だけ (404 のページの値は比べない)
+    // 比べるのは両方にある /learn/ と増えた /learn/a/ (中身は同じ) だけ (404 のページの値は比べない)
     assert.deepEqual([baseline.added, baseline.removed, baseline.newGroups], [NOTHING, NOTHING, []]);
   } finally {
     await Promise.all([a.close(), b.close()]);
@@ -276,6 +286,74 @@ test('表と --markdown は、J1 だけを比べなかったときはテーマ�
   assert.ok(both.stdout.endsWith(`== 基準との比較 (${neither}) ==\n${SKIPPED_LINE}\n${ROLE_SKIPPED_LINE}\n基準に無かった値・指摘はありません\n`), both.stdout);
 });
 
+test('基準に無いページ (新しく足した記事) も比べ、そのページだけにある基準に無い 17px は added.fontSize と newGroups に入り、終了コードは 2', async () => {
+  const r = await runCli([...blog('added', [...BLOG, 'new.html']), '--baseline', blogFile, '--json']);
+  assert.equal(r.code, 2, r.stderr);
+  const { baseline } = r.json;
+  assert.deepEqual(baseline.pagesAdded, pagesOf(blog('added', ['new.html'])));
+  assert.deepEqual(baseline.pagesRemoved, []);
+  assert.deepEqual(baseline.added, { ...NOTHING, fontSize: ['17px'], combo: ['17px/400/Noto Sans JP'], sizeLineHeight: ['17px/1.75'] });
+  assert.deepEqual(baseline.removed, NOTHING);
+  // テーマに目盛りがあるので F3 でなく T3
+  assert.deepEqual(baseline.newGroups.map((g) => [g.id, g.value]), [['T3', '17px']]);
+  const added = pathToFileURL(blog('added', ['new.html'])[0]).href;
+  assert.ok(baseline.newGroups[0].examples.every((ex) => ex.page === added), JSON.stringify(baseline.newGroups[0].examples));
+});
+
+test('足したページが基準と同じ値だけで組まれ、ページごとの指摘も無ければ、pagesAdded に出すだけで終了コードは 0', async () => {
+  const r = await runCli([...blog('added', [...BLOG, 'same.html']), '--baseline', blogFile, '--json']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(r.json.baseline, {
+    file: blogFile, added: NOTHING, removed: NOTHING, newGroups: [], pagesAdded: pagesOf(blog('added', ['same.html'])), pagesRemoved: [],
+  });
+});
+
+test('足したページだけに 40 字超の本文 (J3) があると、基準のページに 40 字超が無くても、もっと長い行があっても、新しい指摘にして終了コードは 2', async () => {
+  const long = pathToFileURL(blog('added', ['long.html'])[0]).href;
+  const results = await Promise.all([
+    runCli([...blog('added', [...BLOG, 'long.html']), '--baseline', blogFile, '--json']),
+    // 基準の記事には 1行 60 字がある (45 字の新しい記事は、基準のページの最大とは比べない)
+    runCli([...blog('added', [...BLOG, 'wide.html', 'long.html']), '--baseline', wideFile, '--json']),
+  ]);
+  for (const r of results) {
+    assert.equal(r.code, 2, r.stderr);
+    const { baseline } = r.json;
+    assert.deepEqual(baseline.newGroups.map((g) => [g.id, g.value, g.pages, g.widths]), [['J3', 45, [long], [1366]]]);
+    assert.deepEqual([baseline.added, baseline.removed], [NOTHING, NOTHING]);
+    assert.deepEqual(baseline.pagesAdded, pagesOf(blog('added', ['long.html'])));
+  }
+  // 基準からある 60 字の記事は、今回の groups にだけ出る
+  assert.deepEqual(results[1].json.groups.map((g) => [g.id, g.value]), [['J3', 60], ['J3', 45]]);
+});
+
+test('--baseline を付けて --max-pages を書かないと sitemap のページを全部測り、--max-pages を書けばその数に選ぶ (--baseline なしの既定は 30 のまま)', async () => {
+  // どれも blog のトップと同じ中身の 31 ページのサイトを --serve で配る
+  const root = join(dir, 'many');
+  mkdirSync(root);
+  cpSync(fixture('blog/base/style.css'), join(root, 'style.css'));
+  const paths = Array.from({ length: 31 }, (_, i) => `/p${String(i).padStart(2, '0')}.html`);
+  for (const p of paths) cpSync(fixture('blog/base/index.html'), join(root, p));
+  writeFileSync(join(root, 'sitemap.xml'), `<urlset>${paths.map((p) => `<url><loc>https://example.com${p}</loc></url>`).join('')}</urlset>`);
+  const args = ['--serve', root, '--sitemap', '/sitemap.xml', '--widths', '1366', '--json'];
+  const pathsOf = (pages) => pages.map((p) => new URL(p.url).pathname);
+
+  const file = join(dir, 'many.json');
+  const first = await runCli([...args, '--output', file]);
+  assert.equal(first.code, 0, first.stderr);
+  assert.deepEqual(pathsOf(first.json.pages), paths.slice(0, 30));
+
+  const [all, two] = await Promise.all([
+    runCli([...args, '--baseline', file]),
+    runCli([...args, '--baseline', file, '--max-pages', '2']),
+  ]);
+  assert.equal(all.code, 0, all.stderr);
+  assert.deepEqual(pathsOf(all.json.pages), paths);
+  assert.deepEqual(pathsOf(all.json.baseline.pagesAdded), ['/p30.html']);
+  assert.equal(two.code, 0, two.stderr);
+  assert.deepEqual(pathsOf(two.json.pages), paths.slice(0, 2));
+  assert.equal(two.json.baseline.pagesRemoved.length, 28);
+});
+
 // ここから下は compareBaseline に計測結果を直接渡す (ブラウザを使わない)
 const TEXT = { fontSize: '16px', fontFamily: 'Noto Sans JP', fontWeight: '400', lineHeight: '1.75', color: 'rgb(51, 51, 51)', chars: 10, role: 'body' };
 
@@ -324,6 +402,25 @@ test('P1・F1 は、同じページ・幅の数が基準より増えたときだ
   assert.deepEqual(groupsOf([page(`${AFTER}/`, ten.slice(0, 9))]), [['F1', 9]]);
   assert.deepEqual(newOf(diff([page(`${BEFORE}/`, ten)], [page(`${AFTER}/`, ten.slice(0, 9))])), []);
   assert.deepEqual(newOf(diff([page(`${BEFORE}/`, ten.slice(0, 9))], [page(`${AFTER}/`, ten)])), [['F1', 10]]);
+});
+
+test('F1・J3・P1 は、基準に無いページ (増えたページ) では比べる基準が無いので、出たら全部新しい指摘にする', () => {
+  // F1: 基準のトップは 10 種類。9 種類の新しい記事は、基準のどのページより少なくても新しい
+  const sizes = (...px) => px.map((n) => ({ fontSize: `${n}px` }));
+  const ten = sizes(12, 14, 16, 18, 20, 24, 30, 36, 48, 60);
+  const sized = diff([page(`${BEFORE}/`, ten)], [page(`${AFTER}/`, ten), page(`${AFTER}/new/`, ten.slice(0, 9))]);
+  assert.deepEqual(newOf(sized), [['F1', 9]]);
+  assert.deepEqual([sized.common, sized.pagesAdded], [1, [{ url: `${AFTER}/new/`, width: 1366 }]]);
+  assert.deepEqual(sized.added, NOTHING);
+
+  // J3: 基準の記事に 1行 65 字があっても、新しい記事の 50 字は新しい
+  const lines = (url, n) => ({ ...page(url), bodyTexts: [{ chars: 80, jaRatio: 1, contentWidth: n * 16, fontSize: '16px', lineHeight: '1.75', hidden: false }] });
+  assert.deepEqual(newOf(diff([lines(`${BEFORE}/article/`, 65)], [lines(`${AFTER}/article/`, 65), lines(`${AFTER}/new/`, 50)])), [['J3', 50]]);
+
+  // P1: 組み合わせが 4・4 種類のページに、7 種類の新しい記事 (中央値 4 × 1.5 = 6 を超える)
+  const weights = (n) => Array.from({ length: n }, (_, i) => ({ fontWeight: String(100 * (i + 1)) }));
+  const two = (origin) => [page(`${origin}/`, weights(4)), page(`${origin}/learn/`, weights(4))];
+  assert.deepEqual(newOf(diff(two(BEFORE), [...two(AFTER), page(`${AFTER}/new/`, weights(7))])), [['P1', 7]]);
 });
 
 test('F4 は書体の数が増えたときだけ、J1 は同じ役割・同じサイズに基準に無かった行間が出たときだけ新しい指摘にする', () => {

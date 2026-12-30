@@ -15,6 +15,9 @@ const USAGE = 'usage: styleruler <url|file|/path>... [--serve <dir>] [--sitemap 
   + ' [--group-depth <n>] [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--output <file>] [--json | --markdown]\n'
   + '       styleruler src <dir> [--min-token-ratio <0〜1>] [--json | --markdown]';
 
+// --max-pages を書かないときの既定。--baseline のときは sitemap のページを全部測る (新しい記事が選ばれずに通らないように)
+const MAX_PAGES = 30;
+
 class UsageError extends Error {}
 
 const integer = (name, value, min = 0) => {
@@ -48,7 +51,7 @@ function parse(argv) {
         serve: { type: 'string' },
         sitemap: { type: 'string' },
         widths: { type: 'string', default: '1366,390' },
-        'max-pages': { type: 'string', default: '30' },
+        'max-pages': { type: 'string' },
         'group-depth': { type: 'string' },
         delay: { type: 'string', default: '3000' },
         scale: { type: 'string' },
@@ -70,7 +73,9 @@ function parse(argv) {
     serve: values.serve,
     sitemap: values.sitemap,
     widths,
-    maxPages: integer('max-pages', values['max-pages']),
+    // 書かなければ MAX_PAGES、--baseline のときは 0 (全部)
+    maxPages: values['max-pages'] === undefined ? (values.baseline === undefined ? MAX_PAGES : 0)
+      : integer('max-pages', values['max-pages']),
     groupDepth: values['group-depth'] === undefined ? undefined : integer('group-depth', values['group-depth'], 1),
     delay: integer('delay', values.delay),
     // 指定が無ければ undefined (テーマの目盛りか Tailwind の段を analyze が選ぶ)

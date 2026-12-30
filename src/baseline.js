@@ -1,7 +1,8 @@
 // 前に保存した --json の結果 (基準) と今回の計測を比べる (docs/DESIGN.md §3 の P4)。ブラウザは使わない。
 // ページは (URL, 幅) で突き合わせる。http(s) は origin を除いた path+search、file:// はパスの違いを先頭の1か所の
 // 置き換えとみなす。status 400 以上のページは無いページとして扱う。
-// 値 (サイト全体の集合) と指摘のグループは、両方にあるページだけで作り直して比べる。
+// 値 (サイト全体の集合) と指摘のグループは、基準の側は両方にあるページだけ、今回の側は両方にあるページと増えたページ
+// (基準に無いページ) で作り直して比べる。
 // テーマを読む前の版の基準 (theme・stats.colorPair が無いページがある) とは、テーマ・色の組を使う観点を比べない。
 // 役割つきの行間の組を測る前の版の基準 (stats.roleLineHeight が無いページがある) とは、J1 を比べない。
 import { readFileSync } from 'node:fs';
@@ -108,8 +109,11 @@ export function compareBaseline(base, result, { scale } = {}) {
   const replace = fileReplacement(filePaths(basePages), filePaths(curPages));
   const baseByKey = new Map(basePages.map((p) => [keyOf(p.url, p.width, replace), p]));
   const curKeys = new Set(curPages.map((p) => keyOf(p.url, p.width)));
+  const inBase = (p) => baseByKey.has(keyOf(p.url, p.width));
   const before = basePages.filter((p) => curKeys.has(keyOf(p.url, p.width, replace)));
-  const after = curPages.filter((p) => baseByKey.has(keyOf(p.url, p.width)));
+  // 今回の側は、両方にあるページと増えたページ (新しく足した記事のずれも見る)。両方にあるページが無ければ比べない
+  const common = curPages.filter(inBase).length;
+  const after = common ? curPages : [];
 
   const added = {};
   const removed = {};
@@ -122,9 +126,13 @@ export function compareBaseline(base, result, { scale } = {}) {
   }
   was.roleLineHeight = valuesOf(before, 'roleLineHeight');
 
-  // F1・J3・P1 は、同じページ・幅の数が基準より増えた指摘だけ残す
+  // F1・J3・P1 は、同じページ・幅の数が基準より増えた指摘だけ残す。増えたページは比べる基準が無いので全部残す
   const counted = (id) => Object.hasOwn(pageCount, id);
-  const grew = (f) => !counted(f.id) || f.value > pageCount[f.id](baseByKey.get(keyOf(f.page, f.width)));
+  const grew = (f) => {
+    if (!counted(f.id)) return true;
+    const basePage = baseByKey.get(keyOf(f.page, f.width));
+    return !basePage || f.value > pageCount[f.id](basePage);
+  };
   const old = analyze({ pages: before }, { scale });
   const oldKeys = new Set(old.groups.map((g) => `${g.id} ${g.value}`));
   // F4 は書体の数が増えたとき、J1 は同じ役割・同じサイズに基準に無かった行間が出たとき、ほかは id・value が基準に無いとき
@@ -150,8 +158,8 @@ export function compareBaseline(base, result, { scale } = {}) {
     removed,
     newGroups,
     ...(skipped.length ? { skippedChecks: skipped } : {}),
-    pagesAdded: curPages.filter((p) => !baseByKey.has(keyOf(p.url, p.width))).map(page),
+    pagesAdded: curPages.filter((p) => !inBase(p)).map(page),
     pagesRemoved: basePages.filter((p) => !curKeys.has(keyOf(p.url, p.width, replace))).map(page),
-    common: after.length,
+    common,
   };
 }
