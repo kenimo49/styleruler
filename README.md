@@ -6,9 +6,20 @@ Count the style drift your pages actually render.
 自分で決めた目盛りから外れた値、ほぼ同じだが違う値、ほかのページから浮いているページ、
 日本語として読みにくい組み方を、ページと要素まで指します。
 
+**実際のサイトで直す前と直した後を測った数字 (文字サイズ 14→8 種類、目盛り外 6→0) と画面は紹介ページに: [kenimoto.dev/ja/products/styleruler/](https://kenimoto.dev/ja/products/styleruler/?utm_source=github&utm_medium=readme&utm_campaign=styleruler)**
+
 AI っぽいかどうかは見ません。見るのは、そのサイトが自分の目盛りを守っているかと、ページ同士がそろっているかだけです。
 
 状態: 開発中 (段2)。設計は [docs/DESIGN.md](docs/DESIGN.md)。
+
+## 入れ方
+
+Node 22 以上。npm には出していないので、GitHub から入れます。測るときに Chromium を使うので、Playwright のブラウザも入れます。
+
+```
+npm i -g github:kenimo49/styleruler
+npx playwright install chromium
+```
 
 ## 使い方 (開発中)
 
