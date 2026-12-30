@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { analyze } from './analyze.js';
 import { compareBaseline, readBaseline } from './baseline.js';
@@ -14,6 +14,20 @@ import { toPageUrl } from './url.js';
 const USAGE = 'usage: styleruler <url|file|/path>... [--serve <dir>] [--sitemap <url|/path>] [--widths 1366,390] [--max-pages 30]'
   + ' [--group-depth <n>] [--delay 3000] [--scale 12,14,16,...] [--baseline <前回の.json>] [--output <file>] [--json | --markdown]\n'
   + '       styleruler src <dir> [--min-token-ratio <0〜1>] [--json | --markdown]';
+
+// -h / --help で stdout に出す (誤りのときは今までどおり USAGE だけを stderr に出す)
+const HELP = `${USAGE}
+
+例:
+  # sitemap のページを測る (既定は 30 ページまで選ぶ)
+  styleruler --sitemap https://example.com/sitemap-index.xml
+  # build したフォルダ dist を配って全部のページを測り、結果の JSON を基準として書く
+  styleruler --serve dist --sitemap /sitemap-index.xml --max-pages 0 --output styleruler-baseline.json
+  # 基準と比べて、増えた値と新しい指摘を Markdown で出す
+  styleruler --serve dist --sitemap /sitemap-index.xml --baseline styleruler-baseline.json --markdown
+
+終了コード: 0 = 指摘なし / 2 = 指摘あり (--baseline なら増えた値か新しい指摘) / 1 = 測れない・読めない・引数の誤り
+`;
 
 // --max-pages を書かないときの既定。--baseline のときは sitemap のページを全部測る (新しい記事が選ばれずに通らないように)
 const MAX_PAGES = 30;
@@ -193,6 +207,16 @@ async function measureSite(opts, base, served) {
 }
 
 async function main(argv) {
+  // --version と -h / --help は、ほかの引数があっても (src のときも) 測らずに出す。両方あれば版
+  if (argv.includes('--version')) {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    process.stdout.write(`${version}\n`);
+    return 0;
+  }
+  if (argv.includes('-h') || argv.includes('--help')) {
+    process.stdout.write(HELP);
+    return 0;
+  }
   if (argv[0] === 'src') return mainSource(argv.slice(1));
   const opts = parse(argv);
   // 基準は測る前に読む (読めなければ測らずに 1)
